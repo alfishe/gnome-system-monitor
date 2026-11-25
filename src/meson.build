@@ -6,6 +6,7 @@ system_monitor_sources = [
   'cgroups.cpp',
   'disks.cpp',
   'disks-data.c',
+  'gpu.cpp',
   'gsm_gksu.cpp',
   'gsm_gnomesu.cpp',
   'gsm_pkexec.cpp',
