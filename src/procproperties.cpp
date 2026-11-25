@@ -55,6 +55,7 @@ fill_proc_properties (GtkBuilder *builder,
     return;
 
   get_process_memory_writable (info);
+  get_process_wchan (info);
 
   GtkLabel *label;
   AdwActionRow *row;
