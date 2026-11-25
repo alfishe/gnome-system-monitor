@@ -147,34 +147,37 @@ fsusage_stats (const glibtop_fsusage *buf,
     }
 }
 
-static const char*
+static std::string
 get_icon_for_path (const char*path)
 {
-  GVolumeMonitor *monitor;
-  GList *mounts;
-  uint i;
-  GMount *mount;
-  GIcon *icon;
-  const char*name = "";
+  GVolumeMonitor *monitor = g_volume_monitor_get ();
+  GList *mounts = g_volume_monitor_get_mounts (monitor);
+  std::string name;
 
-  monitor = g_volume_monitor_get ();
-  mounts = g_volume_monitor_get_mounts (monitor);
-
-  for (i = 0; i < g_list_length (mounts); i++)
+  for (GList *l = mounts; l != NULL; l = l->next)
     {
-      mount = G_MOUNT (g_list_nth_data (mounts, i));
-      if (strcmp (g_mount_get_name (mount), path))
+      GMount *mount = G_MOUNT (l->data);
+      char *mount_name = g_mount_get_name (mount);
+      bool match = strcmp (mount_name, path) == 0;
+
+      g_free (mount_name);
+      if (!match)
         continue;
 
-      icon = g_mount_get_icon (mount);
+      GIcon *icon = g_mount_get_icon (mount);
 
       if (!icon)
         continue;
-      name = g_icon_to_string (icon);
+
+      char *icon_name = g_icon_to_string (icon);
+      if (icon_name)
+        name = icon_name;
+      g_free (icon_name);
       g_object_unref (icon);
     }
 
   g_list_free_full (mounts, g_object_unref);
+  g_object_unref (monitor);
   return name;
 }
 
@@ -183,14 +186,14 @@ get_icon_for_device (const char *mountpoint)
 {
   GdkPaintable *icon;
   GtkIconTheme *icon_theme;
-  const char *icon_name = get_icon_for_path (mountpoint);
+  std::string icon_name = get_icon_for_path (mountpoint);
 
   // FIXME: defaults to a safe value
-  if (!strcmp (icon_name, ""))
+  if (icon_name.empty ())
     icon_name = "drive-harddisk";     // get_icon_for_path("/");
 
   icon_theme = gtk_icon_theme_get_for_display (gdk_display_get_default ());
-  icon = GDK_PAINTABLE (gtk_icon_theme_lookup_icon (icon_theme, icon_name, NULL, 32, 1, GTK_TEXT_DIR_NONE, GTK_ICON_LOOKUP_PRELOAD));
+  icon = GDK_PAINTABLE (gtk_icon_theme_lookup_icon (icon_theme, icon_name.c_str (), NULL, 32, 1, GTK_TEXT_DIR_NONE, GTK_ICON_LOOKUP_PRELOAD));
 
   return icon;
 }
