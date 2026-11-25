@@ -1,5 +1,8 @@
 #include "cgroups.h"
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <filesystem>
 #include <map>
@@ -133,27 +136,42 @@ get_process_cgroup_name(std::string cgroup_file_text)
 namespace
 {
 
-std::string_view
-get_process_cgroup_string (pid_t pid)
+/* Reads /proc/<pid>/cgroup; empty if the process is gone. */
+std::string
+read_cgroup_file (pid_t pid)
 {
-  auto path = "/proc/" + std::to_string (pid) + "/cgroup";
+  char path[32];
+  char buf[4096];
   std::string text;
 
-  try {
-      text = Glib::file_get_contents (path);
-    } catch (...) {
-      return ""sv;
-    }
-    return get_process_cgroup_name(std::move(text));
+  g_snprintf (path, sizeof path, "/proc/%d/cgroup", pid);
+  int fd = open (path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0)
+    return text;
+
+  ssize_t n;
+  while ((n = read (fd, buf, sizeof buf)) > 0)
+    text.append (buf, n);
+  close (fd);
+
+  return text;
 }
 
 } // namespace
 
-void
+bool
 get_process_cgroup_info (ProcInfo&info)
 {
   if (not cgroups_enabled ())
-    return;
+    return true;
 
-  info.cgroup_name = std::string(get_process_cgroup_string (info.pid));
+  std::string text = read_cgroup_file (info.pid);
+
+  if (!info.cgroup_file.empty () && text == info.cgroup_file)
+    return false;
+
+  info.cgroup_name = std::string (get_process_cgroup_name (text));
+  info.cgroup_file = std::move (text);
+
+  return true;
 }
