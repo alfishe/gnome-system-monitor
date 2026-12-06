@@ -239,16 +239,49 @@ cb_gpu_color_changed (GsmColorButton *cp,
   app->settings->set_string_array (GSM_SETTING_GPU_COLORS, colors);
 }
 
-/* Adds a GPU section below the Disk section; only called if there is a
- * supported GPU. */
+/* One column of a GPU's values: an optional color button, a caption and the
+ * value per row. Rows of values the GPU doesn't report are hidden (see
+ * load-graph.cpp), and the rows below move up. */
+static GtkGrid*
+create_gpu_column (GtkBox *box)
+{
+  GtkGrid *column = GTK_GRID (gtk_grid_new ());
+
+  gtk_grid_set_column_spacing (column, 6);
+  gtk_widget_set_valign (GTK_WIDGET (column), GTK_ALIGN_START);
+  gtk_box_append (box, GTK_WIDGET (column));
+  return column;
+}
+
+static void
+add_gpu_value (GtkGrid    *column,
+               int         row,
+               const char *caption_text,
+               GtkLabel   *value,
+               GtkWidget  *color_picker = NULL)
+{
+  GtkWidget *caption = gtk_label_new (caption_text);
+
+  gtk_widget_set_halign (caption, GTK_ALIGN_START);
+  gtk_grid_attach (column, caption, 1, row, 1, 1);
+  gtk_widget_set_hexpand (GTK_WIDGET (value), TRUE);
+  gtk_grid_attach (column, GTK_WIDGET (value), 2, row, 1, 1);
+  g_object_bind_property (value, "visible", caption, "visible", G_BINDING_SYNC_CREATE);
+
+  if (color_picker)
+    {
+      gtk_grid_attach (column, color_picker, 0, row, 1, 1);
+      g_object_bind_property (value, "visible", color_picker, "visible", G_BINDING_SYNC_CREATE);
+    }
+}
+
+/* Adds a GPU section below the Disk section, with a graph per GPU; only
+ * called if there is a supported GPU. */
 static void
 create_gpu_section (GsmApplication *app,
                     GtkWidget      *disk_expander,
                     const gchar    *title_template)
 {
-  LoadGraph *gpu_graph = new LoadGraph (LOAD_GRAPH_GPU);
-  LoadGraphLabels *labels = load_graph_get_labels (gpu_graph);
-
   GtkWidget *expander = gtk_expander_new (NULL);
 
   gtk_expander_set_expanded (GTK_EXPANDER (expander), TRUE);
@@ -272,57 +305,61 @@ create_gpu_section (GsmApplication *app,
   gtk_widget_set_margin_top (graph_box, 6);
   gtk_expander_set_child (GTK_EXPANDER (expander), graph_box);
 
-  gtk_widget_set_size_request (GTK_WIDGET (load_graph_get_widget (gpu_graph)), -1, 70);
-  gtk_box_append (GTK_BOX (graph_box), GTK_WIDGET (load_graph_get_widget (gpu_graph)));
-
-  GtkGrid *table = GTK_GRID (gtk_grid_new ());
-  gtk_widget_set_margin_start (GTK_WIDGET (table), 54);
-  gtk_widget_set_margin_end (GTK_WIDGET (table), 12);
-  gtk_widget_set_hexpand (GTK_WIDGET (table), TRUE);
-  gtk_grid_set_column_spacing (table, 6);
-  gtk_grid_set_row_homogeneous (table, TRUE);
-  gtk_box_append (GTK_BOX (graph_box), GTK_WIDGET (table));
-
-  for (guint i = 0; i < gpu_graph->n; i++)
+  for (guint i = 0; i < gpu_devices ().size (); i++)
     {
-      GsmColorButton *color_picker = gsm_color_button_new (&gpu_graph->colors.at (i), GSMCP_TYPE_CPU);
-      gtk_widget_set_valign (GTK_WIDGET (color_picker), GTK_ALIGN_CENTER);
-      gtk_widget_set_size_request (GTK_WIDGET (color_picker), 32, -1);
-      g_signal_connect (G_OBJECT (color_picker), "color-set",
-                        G_CALLBACK (cb_gpu_color_changed), GUINT_TO_POINTER (i));
-      gchar *title_text = g_strdup_printf (title_template, gtk_label_get_text (labels->gpu_name[i]));
-      gsm_color_button_set_title (color_picker, title_text);
-      g_free (title_text);
-      // per GPU: its name, then two columns of values like the network and
-      // disk sections
-      const guint row = 3 * i;
-      gtk_grid_attach (table, GTK_WIDGET (color_picker), 0, row, 1, 1);
-      gtk_widget_set_hexpand (GTK_WIDGET (labels->gpu_name[i]), TRUE);
-      gtk_grid_attach (table, GTK_WIDGET (labels->gpu_name[i]), 1, row, 4, 1);
+      LoadGraph *graph = new LoadGraph (LOAD_GRAPH_GPU, i);
+      LoadGraphLabels *labels = load_graph_get_labels (graph);
+
+      gtk_widget_set_size_request (GTK_WIDGET (load_graph_get_widget (graph)), -1, 70);
+      gtk_box_append (GTK_BOX (graph_box), GTK_WIDGET (load_graph_get_widget (graph)));
+
+      gtk_widget_set_margin_start (GTK_WIDGET (labels->gpu_name), 54);
+      gtk_box_append (GTK_BOX (graph_box), GTK_WIDGET (labels->gpu_name));
+
+      GtkWidget *columns = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+      gtk_box_set_homogeneous (GTK_BOX (columns), TRUE);
+      gtk_widget_set_margin_start (columns, 54);
+      gtk_widget_set_margin_end (columns, 12);
+      gtk_box_append (GTK_BOX (graph_box), columns);
 
       const struct
       {
         const char *caption;
         GtkLabel *value;
-      } fields[] = {
-        { _("Load"), labels->gpu_load[i] },
-        { _("Memory"), labels->gpu_vram[i] },
-        { _("Power"), labels->gpu_power[i] },
-        { _("Temperature"), labels->gpu_temperature[i] },
+      } series[N_GPU_SERIES] = {
+        { _("GPU"), labels->gpu_load },
+        { _("Memory"), labels->gpu_vram },
+        { _("Video Encode"), labels->gpu_encoder },
+        { _("Video Decode"), labels->gpu_decoder },
       };
-      for (guint f = 0; f < G_N_ELEMENTS (fields); f++)
+
+      GtkGrid *column = create_gpu_column (GTK_BOX (columns));
+      for (guint s = 0; s < N_GPU_SERIES; s++)
         {
-          const guint column = 1 + 2 * (f / 2);
-          GtkWidget *caption = gtk_label_new (fields[f].caption);
-          gtk_widget_set_halign (caption, GTK_ALIGN_START);
-          gtk_grid_attach (table, caption, column, row + 1 + f % 2, 1, 1);
-          gtk_widget_set_hexpand (GTK_WIDGET (fields[f].value), TRUE);
-          gtk_grid_attach (table, GTK_WIDGET (fields[f].value), column + 1, row + 1 + f % 2, 1, 1);
+          GsmColorButton *color_picker = gsm_color_button_new (&graph->colors.at (s), GSMCP_TYPE_CPU);
+          gtk_widget_set_valign (GTK_WIDGET (color_picker), GTK_ALIGN_CENTER);
+          gtk_widget_set_size_request (GTK_WIDGET (color_picker), 32, -1);
+          g_signal_connect (G_OBJECT (color_picker), "color-set",
+                            G_CALLBACK (cb_gpu_color_changed), GUINT_TO_POINTER (s));
+          gchar *title_text = g_strdup_printf (title_template, series[s].caption);
+          gsm_color_button_set_title (color_picker, title_text);
+          g_free (title_text);
+          graph->gpu_color_pickers[s] = color_picker;
+          add_gpu_value (column, s, series[s].caption, series[s].value, GTK_WIDGET (color_picker));
         }
+
+      column = create_gpu_column (GTK_BOX (columns));
+      add_gpu_value (column, 0, _("Power"), labels->gpu_power);
+      add_gpu_value (column, 1, _("Temperature"), labels->gpu_temperature);
+      add_gpu_value (column, 2, _("Memory Bus"), labels->gpu_memory_bus);
+
+      column = create_gpu_column (GTK_BOX (columns));
+      add_gpu_value (column, 0, _("Fan"), labels->gpu_fan);
+
+      app->gpu_graphs.push_back (graph);
     }
 
   gtk_box_append (GTK_BOX (gtk_widget_get_parent (disk_expander)), expander);
-  app->gpu_graph = gpu_graph;
 }
 
 static void
@@ -859,8 +896,8 @@ update_page_activities (GsmApplication *app)
       load_graph_start (app->mem_graph);
       load_graph_start (app->net_graph);
       load_graph_start (app->disk_graph);
-      if (app->gpu_graph)
-        load_graph_start (app->gpu_graph);
+      for (auto graph : app->gpu_graphs)
+        load_graph_start (graph);
     }
   else
     {
@@ -868,8 +905,8 @@ update_page_activities (GsmApplication *app)
       load_graph_stop (app->mem_graph);
       load_graph_stop (app->net_graph);
       load_graph_stop (app->disk_graph);
-      if (app->gpu_graph)
-        load_graph_stop (app->gpu_graph);
+      for (auto graph : app->gpu_graphs)
+        load_graph_stop (graph);
     }
 
   if (strcmp (current_page, "disks") == 0)
@@ -921,8 +958,8 @@ cb_main_window_suspended (GtkWindow*,
           load_graph_stop (app->mem_graph);
           load_graph_stop (app->net_graph);
           load_graph_stop (app->disk_graph);
-          if (app->gpu_graph)
-            load_graph_stop (app->gpu_graph);
+          for (auto graph : app->gpu_graphs)
+            load_graph_stop (graph);
         }
       else if (current_page == "disks")
         {
@@ -942,8 +979,8 @@ cb_main_window_suspended (GtkWindow*,
           load_graph_start (app->mem_graph);
           load_graph_start (app->net_graph);
           load_graph_start (app->disk_graph);
-          if (app->gpu_graph)
-            load_graph_start (app->gpu_graph);
+          for (auto graph : app->gpu_graphs)
+            load_graph_start (graph);
         }
       else if (current_page == "disks")
         {

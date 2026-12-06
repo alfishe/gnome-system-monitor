@@ -68,6 +68,10 @@ struct nvmlMemory_t
 {
   unsigned long long total, free, used;
 };
+struct nvmlFanSpeedInfo_t
+{
+  unsigned version, fan, speed;
+};
 struct nvmlProcessInfo_t
 {
   unsigned pid;
@@ -111,6 +115,16 @@ struct Nvml
                                int,
                                unsigned *);
   // optional
+  int (*DeviceGetEncoderUtilization) (nvmlDevice_t,
+                                      unsigned *,
+                                      unsigned *);
+  int (*DeviceGetDecoderUtilization) (nvmlDevice_t,
+                                      unsigned *,
+                                      unsigned *);
+  int (*DeviceGetFanSpeed) (nvmlDevice_t,
+                            unsigned *);
+  int (*DeviceGetFanSpeedRPM) (nvmlDevice_t,
+                               nvmlFanSpeedInfo_t *);   // driver 565+
   ProcessListFunc DeviceGetGraphicsRunningProcesses;
   ProcessListFunc DeviceGetComputeRunningProcesses;
   int (*DeviceGetProcessUtilization) (nvmlDevice_t,
@@ -139,6 +153,10 @@ struct Nvml
     DeviceGetMemoryInfo = (decltype (DeviceGetMemoryInfo))dlsym (lib, "nvmlDeviceGetMemoryInfo");
     DeviceGetPowerUsage = (decltype (DeviceGetPowerUsage))dlsym (lib, "nvmlDeviceGetPowerUsage");
     DeviceGetTemperature = (decltype (DeviceGetTemperature))dlsym (lib, "nvmlDeviceGetTemperature");
+    DeviceGetFanSpeed = (decltype (DeviceGetFanSpeed))dlsym (lib, "nvmlDeviceGetFanSpeed");
+    DeviceGetFanSpeedRPM = (decltype (DeviceGetFanSpeedRPM))dlsym (lib, "nvmlDeviceGetFanSpeedRPM");
+    DeviceGetEncoderUtilization = (decltype (DeviceGetEncoderUtilization))dlsym (lib, "nvmlDeviceGetEncoderUtilization");
+    DeviceGetDecoderUtilization = (decltype (DeviceGetDecoderUtilization))dlsym (lib, "nvmlDeviceGetDecoderUtilization");
     // the v2 and v3 entry points take the same struct
     for (const char *sym : { "nvmlDeviceGetGraphicsRunningProcesses_v3", "nvmlDeviceGetGraphicsRunningProcesses_v2" })
       if (!DeviceGetGraphicsRunningProcesses)
@@ -234,6 +252,22 @@ NvidiaGpu (const std::string&pci_path,
 {
 }
 
+/* The kernel driver may be bound to a GPU it can't drive (e.g. a GPU which
+   * needs NVIDIA's open kernel modules), and NVML may be missing or not match
+   * the kernel module. A runtime-suspended GPU is not woken up to find out. */
+bool
+usable () override
+{
+  if (runtime_suspended (pci_path))
+    return true;
+
+  nvmlUtilization_t util;
+  nvmlMemory_t mem;
+  return ensure_device ()
+         && (nvml.DeviceGetUtilizationRates (device, &util) == NVML_SUCCESS
+             || nvml.DeviceGetMemoryInfo (device, &mem) == NVML_SUCCESS);
+}
+
 std::string
 name () override
 {
@@ -253,7 +287,16 @@ sample () override
 
   nvmlUtilization_t util;
   if (nvml.DeviceGetUtilizationRates (device, &util) == NVML_SUCCESS)
-    s.load = util.gpu / 100.0;
+    {
+      s.load = util.gpu / 100.0;
+      s.memory_bus = util.memory / 100.0;
+    }
+
+  unsigned percentage, period;
+  if (nvml.DeviceGetEncoderUtilization && nvml.DeviceGetEncoderUtilization (device, &percentage, &period) == NVML_SUCCESS)
+    s.encoder = percentage / 100.0;
+  if (nvml.DeviceGetDecoderUtilization && nvml.DeviceGetDecoderUtilization (device, &percentage, &period) == NVML_SUCCESS)
+    s.decoder = percentage / 100.0;
 
   nvmlMemory_t mem;
   if (nvml.DeviceGetMemoryInfo (device, &mem) == NVML_SUCCESS)
@@ -269,6 +312,16 @@ sample () override
   unsigned celsius;
   if (nvml.DeviceGetTemperature (device, NVML_TEMPERATURE_GPU, &celsius) == NVML_SUCCESS)
     s.temperature = celsius;
+
+  // fails on passively cooled and most laptop GPUs
+  unsigned percent;
+  if (nvml.DeviceGetFanSpeed && nvml.DeviceGetFanSpeed (device, &percent) == NVML_SUCCESS)
+    s.fan_percent = percent;
+
+  // the first fan; NVML's version field is the struct size and version 1
+  nvmlFanSpeedInfo_t fan = { sizeof (nvmlFanSpeedInfo_t) | 1u << 24, 0, 0 };
+  if (nvml.DeviceGetFanSpeedRPM && nvml.DeviceGetFanSpeedRPM (device, &fan) == NVML_SUCCESS)
+    s.fan_rpm = fan.speed;
 
   return s;
 }
@@ -330,6 +383,8 @@ class AmdGpu: public GpuDevice
 std::string pci_path;
 std::string power_path;
 std::string temperature_path;
+std::string fan_rpm_path;
+std::string fan_pwm_path;
 std::string device_name;
 
 public:
@@ -358,9 +413,24 @@ AmdGpu (const std::string&pci_path)
           std::string path = hwmon + "/" + e->d_name + "/temp1_input";
           if (temperature_path.empty () && access (path.c_str (), R_OK) == 0)
             temperature_path = path;
+          path = hwmon + "/" + e->d_name + "/fan1_input";
+          if (fan_rpm_path.empty () && access (path.c_str (), R_OK) == 0)
+            fan_rpm_path = path;
+          path = hwmon + "/" + e->d_name + "/pwm1";
+          if (fan_pwm_path.empty () && access (path.c_str (), R_OK) == 0)
+            fan_pwm_path = path;
         }
       closedir (dir);
     }
+}
+
+bool
+usable () override
+{
+  guint64 value;
+
+  return runtime_suspended (pci_path)
+         || read_u64 (pci_path + "/gpu_busy_percent", &value);
 }
 
 std::string
@@ -384,6 +454,8 @@ sample () override
   guint64 value;
   if (read_u64 (pci_path + "/gpu_busy_percent", &value))
     s.load = value / 100.0;
+  if (read_u64 (pci_path + "/mem_busy_percent", &value))
+    s.memory_bus = value / 100.0;
 
   read_u64 (pci_path + "/mem_info_vram_used", &s.vram_used);
   read_u64 (pci_path + "/mem_info_vram_total", &s.vram_total);
@@ -393,6 +465,12 @@ sample () override
 
   if (!temperature_path.empty () && read_u64 (temperature_path, &value))
     s.temperature = value / 1000.0;     // millidegrees
+
+  if (!fan_rpm_path.empty () && read_u64 (fan_rpm_path, &value))
+    s.fan_rpm = value;
+
+  if (!fan_pwm_path.empty () && read_u64 (fan_pwm_path, &value))
+    s.fan_percent = (value * 100 + 127) / 255;  // PWM duty, 0..255
 
   return s;
 }
@@ -435,10 +513,14 @@ probe_gpus ()
       g_free (driver_name);
       g_free (driver_link);
 
+      std::unique_ptr<GpuDevice> gpu;
       if (driver == "nvidia")
-        gpus.emplace_back (new NvidiaGpu (path, address));
-      else if (driver == "amdgpu" && access ((path + "/gpu_busy_percent").c_str (), R_OK) == 0)
-        gpus.emplace_back (new AmdGpu (path));
+        gpu.reset (new NvidiaGpu (path, address));
+      else if (driver == "amdgpu")
+        gpu.reset (new AmdGpu (path));
+
+      if (gpu && gpu->usable ())
+        gpus.push_back (std::move (gpu));
     }
 
   return gpus;

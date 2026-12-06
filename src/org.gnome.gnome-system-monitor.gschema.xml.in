@@ -175,10 +175,10 @@
       </summary>
     </key>
     <key name="gpu-colors" type="as">
-      <default>['#2ec27e', '#1c71d8', '#e01b24', '#9141ac']</default>
+      <default>['#2ec27e', '#1c71d8', '#e66100', '#9141ac']</default>
       <summary>GPU graph colors
       </summary>
-      <description>Graph color of each GPU, in the order they are shown; reused cyclically if there are more GPUs
+      <description>Colors of the GPU graph curves: load, memory, video encoder, video decoder; the same for every GPU
       </description>
     </key>
 

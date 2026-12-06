@@ -359,6 +359,47 @@ load_graph_layout (GsmGraph       *disp,
   layout->x_step = double(width - rmargin - graph->indent) / (graph->num_points - 2);
 }
 
+/* Like the lines of paint_curves(), but samples a GPU didn't report (< 0)
+ * leave a gap instead of being drawn. */
+static void
+paint_gpu_curves (LoadGraph *graph,
+                  cairo_t   *cr,
+                  double     x_offset,
+                  double     x_step,
+                  bool       smooth)
+{
+  const guint num_points = gsm_graph_get_num_points (graph->disp);
+  auto y = [graph](guint i, guint j) {
+             return FRAME_WIDTH + (1.0 - graph->data[i][j]) * graph->real_draw_height;
+           };
+
+  for (gint j = graph->n - 1; j >= 0; j--)
+    {
+      bool pen_down = false;
+
+      gdk_cairo_set_source_rgba (cr, &(graph->colors [j]));
+      for (guint i = 0; i < num_points; i++)
+        {
+          if (graph->data[i][j] < 0)
+            {
+              pen_down = false;
+              continue;
+            }
+
+          const double x = x_offset - i * x_step;
+
+          if (!pen_down)
+            cairo_move_to (cr, x, y (i, j));
+          else if (smooth)
+            cairo_curve_to (cr, x + 0.5 * x_step, y (i - 1, j), x + 0.5 * x_step, y (i, j), x, y (i, j));
+          else
+            cairo_line_to (cr, x, y (i, j));
+          pen_down = true;
+        }
+      cairo_stroke (cr);
+    }
+}
+
 static void
 paint_curves (LoadGraph            *graph,
               cairo_t              *cr,
@@ -385,6 +426,12 @@ paint_curves (LoadGraph            *graph,
   gsm_graph_set_stacked_chart (graph->disp, drawStacked);
 
   const double y_base = FRAME_WIDTH;
+
+  if (graph->type == LOAD_GRAPH_GPU)
+    {
+      paint_gpu_curves (graph, cr, x_offset, x_step, drawSmooth);
+      return;
+    }
 
   /* Draw every graph */
   for (gint j = graph->n - 1; j >= 0; j--)
@@ -949,73 +996,88 @@ get_disk (LoadGraph *graph)
                             graph->labels.disk_read_total, graph->labels.disk_write_total);
 }
 
+/* Shows @text (taking ownership of it), or hides the value, and with it its
+ * caption, if the GPU doesn't report it (@text is NULL). */
+static void
+set_gpu_value (GtkLabel *label,
+               gchar    *text)
+{
+  gtk_widget_set_visible (GTK_WIDGET (label), text != NULL);
+  if (text)
+    gtk_label_set_text (label, text);
+  g_free (text);
+}
+
+/* A usage in 0..1 as text, or NULL if unknown (< 0). */
+static gchar*
+format_gpu_usage (double usage)
+{
+  if (usage < 0)
+    return NULL;
+
+  // Translators: GPU usage percentage label: 95.7%
+  return g_strdup_printf (_("%.1f%%"), usage * 100.0);
+}
+
 static void
 get_gpu (LoadGraph *graph)
 {
-  const auto&gpus = gpu_devices ();
+  const auto&gpu = gpu_devices ()[graph->gpu_index];
+  const GpuSample s = gpu->sample ();
+  LoadGraphLabels&labels = graph->labels;
 
-  for (guint i = 0; i < graph->n; i++)
+  graph->data[0][GPU_SERIES_LOAD] = s.load;
+  graph->data[0][GPU_SERIES_MEMORY] = s.vram_total ? (double)s.vram_used / s.vram_total : -1;
+  graph->data[0][GPU_SERIES_ENCODER] = s.encoder;
+  graph->data[0][GPU_SERIES_DECODER] = s.decoder;
+
+  if (!labels_shown (graph))
+    return;
+
+  std::string name = gpu->name ();
+  if (name != gtk_label_get_text (labels.gpu_name))
+    gtk_label_set_text (labels.gpu_name, name.c_str ());
+
+  set_gpu_value (labels.gpu_load, s.suspended ? g_strdup (_("Suspended")) : format_gpu_usage (s.load));
+  set_gpu_value (labels.gpu_encoder, format_gpu_usage (s.encoder));
+  set_gpu_value (labels.gpu_decoder, format_gpu_usage (s.decoder));
+  set_gpu_value (labels.gpu_memory_bus, format_gpu_usage (s.memory_bus));
+
+  gchar *text = NULL;
+  if (s.vram_total)
     {
-      GpuSample s = gpus[i]->sample ();
-
-      graph->data[0][i] = s.load < 0 ? 0 : s.load;
-
-      if (!labels_shown (graph))
-        continue;
-
-      std::string name = gpus[i]->name ();
-      if (name != gtk_label_get_text (graph->labels.gpu_name[i]))
-        gtk_label_set_text (graph->labels.gpu_name[i], name.c_str ());
-
-      if (s.suspended)
-        {
-          gtk_label_set_text (graph->labels.gpu_load[i], _("Suspended"));
-          gtk_label_set_text (graph->labels.gpu_vram[i], "");
-          gtk_label_set_text (graph->labels.gpu_power[i], "");
-          gtk_label_set_text (graph->labels.gpu_temperature[i], "");
-          continue;
-        }
-
-      gchar *text;
-
-      if (s.load >= 0)
-        // Translators: GPU usage percentage label: 95.7%
-        text = g_strdup_printf (_("%.1f%%"), s.load * 100.0);
-      else
-        text = g_strdup (_("n/a"));
-      gtk_label_set_text (graph->labels.gpu_load[i], text);
-      g_free (text);
-
-      if (s.vram_total)
-        {
-          gchar *used = procman::format_size (s.vram_used);
-          gchar *total = procman::format_size (s.vram_total);
-          // Translators: GPU memory usage: 1.9 GB of 6.4 GB
-          text = g_strdup_printf (_("%s of %s"), used, total);
-          g_free (used);
-          g_free (total);
-        }
-      else
-        text = g_strdup (_("n/a"));
-      gtk_label_set_text (graph->labels.gpu_vram[i], text);
-      g_free (text);
-
-      if (s.power >= 0)
-        // Translators: GPU power draw in watts: 76.9 W
-        text = g_strdup_printf (_("%.1f W"), s.power);
-      else
-        text = g_strdup (_("n/a"));
-      gtk_label_set_text (graph->labels.gpu_power[i], text);
-      g_free (text);
-
-      if (s.temperature >= 0)
-        // Translators: GPU temperature: 71 °C
-        text = g_strdup_printf (_("%.0f °C"), s.temperature);
-      else
-        text = g_strdup (_("n/a"));
-      gtk_label_set_text (graph->labels.gpu_temperature[i], text);
-      g_free (text);
+      gchar *used = procman::format_size (s.vram_used);
+      gchar *total = procman::format_size (s.vram_total);
+      // Translators: GPU memory usage: 1.9 GB of 6.4 GB
+      text = g_strdup_printf (_("%s of %s"), used, total);
+      g_free (used);
+      g_free (total);
     }
+  set_gpu_value (labels.gpu_vram, text);
+
+  text = NULL;
+  if (s.power >= 0)
+    // Translators: GPU power draw in watts: 76.9 W
+    text = g_strdup_printf (_("%.1f W"), s.power);
+  set_gpu_value (labels.gpu_power, text);
+
+  text = NULL;
+  if (s.temperature >= 0)
+    // Translators: GPU temperature: 71 °C
+    text = g_strdup_printf (_("%.0f °C"), s.temperature);
+  set_gpu_value (labels.gpu_temperature, text);
+
+  text = NULL;
+  if (s.fan_percent >= 0 && s.fan_rpm >= 0)
+    // Translators: GPU fan speed: 45% (1500 RPM)
+    text = g_strdup_printf (_("%d%% (%d RPM)"), s.fan_percent, s.fan_rpm);
+  else if (s.fan_percent >= 0)
+    // Translators: GPU fan speed: 45%
+    text = g_strdup_printf (_("%d%%"), s.fan_percent);
+  else if (s.fan_rpm >= 0)
+    // Translators: GPU fan speed: 1500 RPM
+    text = g_strdup_printf (_("%d RPM"), s.fan_rpm);
+  set_gpu_value (labels.gpu_fan, text);
 }
 
 int
@@ -1067,11 +1129,13 @@ load_graph_destroy (GtkWidget*,
   delete graph;
 }
 
-LoadGraph::LoadGraph(guint type)
+LoadGraph::LoadGraph(guint type,
+                     guint gpu_index)
   :
   indent (18.0),
   n (0),
   type (type),
+  gpu_index (gpu_index),
   speed (GsmApplication::get ()->config.graph_update_interval),
   num_points (GsmApplication::get ()->config.graph_data_points + 2),
   latest (0),
@@ -1086,6 +1150,7 @@ LoadGraph::LoadGraph(guint type)
   labels (),
   mem_color_picker (NULL),
   swap_color_picker (NULL),
+  gpu_color_pickers (),
   font_settings (Gio::Settings::create (FONT_SETTINGS_SCHEMA)),
   cpu (),
   net (),
@@ -1133,18 +1198,18 @@ LoadGraph::LoadGraph(guint type)
         break;
 
       case LOAD_GRAPH_GPU:
-        n = gpu_devices ().size ();
-        for (guint i = 0; i < n; i++)
-          {
-            GtkLabel *name = GTK_LABEL (gtk_label_new (gpu_devices ()[i]->name ().c_str ()));
-            gtk_widget_set_halign (GTK_WIDGET (name), GTK_ALIGN_START);
-            gtk_label_set_ellipsize (name, PANGO_ELLIPSIZE_END);
-            labels.gpu_name.push_back (name);
-            labels.gpu_load.push_back (init_tnum_label (8, GTK_ALIGN_START));
-            labels.gpu_vram.push_back (init_tnum_label (18, GTK_ALIGN_START));
-            labels.gpu_power.push_back (init_tnum_label (8, GTK_ALIGN_START));
-            labels.gpu_temperature.push_back (init_tnum_label (6, GTK_ALIGN_START));
-          }
+        n = N_GPU_SERIES;
+        labels.gpu_name = GTK_LABEL (gtk_label_new (gpu_devices ()[gpu_index]->name ().c_str ()));
+        gtk_widget_set_halign (GTK_WIDGET (labels.gpu_name), GTK_ALIGN_START);
+        gtk_label_set_ellipsize (labels.gpu_name, PANGO_ELLIPSIZE_END);
+        labels.gpu_load = init_tnum_label (8, GTK_ALIGN_START);
+        labels.gpu_vram = init_tnum_label (18, GTK_ALIGN_START);
+        labels.gpu_encoder = init_tnum_label (8, GTK_ALIGN_START);
+        labels.gpu_decoder = init_tnum_label (8, GTK_ALIGN_START);
+        labels.gpu_power = init_tnum_label (8, GTK_ALIGN_START);
+        labels.gpu_temperature = init_tnum_label (6, GTK_ALIGN_START);
+        labels.gpu_memory_bus = init_tnum_label (8, GTK_ALIGN_START);
+        labels.gpu_fan = init_tnum_label (16, GTK_ALIGN_START);
         break;
     }
 

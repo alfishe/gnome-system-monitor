@@ -73,8 +73,8 @@ cb_draw_smooth_changed (Gio::Settings& settings,
   app->mem_graph->clear_background ();
   app->net_graph->clear_background ();
   app->disk_graph->clear_background ();
-  if (app->gpu_graph)
-    app->gpu_graph->clear_background ();
+  for (auto graph : app->gpu_graphs)
+    graph->clear_background ();
 }
 
 static void
@@ -132,8 +132,8 @@ cb_timeouts_changed (Gio::Settings& settings,
                                app->config.graph_update_interval);
       load_graph_change_speed (app->disk_graph,
                                app->config.graph_update_interval);
-      if (app->gpu_graph)
-        load_graph_change_speed (app->gpu_graph,
+      for (auto graph : app->gpu_graphs)
+        load_graph_change_speed (graph,
                                  app->config.graph_update_interval);
     }
   else if (key == GSM_SETTING_DISKS_UPDATE_INTERVAL)
@@ -155,8 +155,8 @@ cb_data_points_changed (Gio::Settings& settings,
   load_graph_change_num_points (app->mem_graph, points);
   load_graph_change_num_points (app->net_graph, points);
   load_graph_change_num_points (app->disk_graph, points);
-  if (app->gpu_graph)
-    load_graph_change_num_points (app->gpu_graph, points);
+  for (auto graph : app->gpu_graphs)
+    load_graph_change_num_points (graph, points);
 }
 
 static void
@@ -178,11 +178,15 @@ apply_gpu_color_settings (Gio::Settings& settings,
       app->config.gpu_colors.push_back (rgba);
     }
 
-  if (app->gpu_graph)
+  for (auto graph : app->gpu_graphs)
     {
-      for (size_t i = 0; i < app->gpu_graph->colors.size (); i++)
-        app->gpu_graph->colors[i] = app->config.gpu_colors[i % app->config.gpu_colors.size ()];
-      app->gpu_graph->clear_background ();
+      for (size_t i = 0; i < graph->colors.size (); i++)
+        {
+          graph->colors[i] = app->config.gpu_colors[i % app->config.gpu_colors.size ()];
+          // the same color is picked on every GPU's graph
+          gsm_color_button_set_color (graph->gpu_color_pickers[i], &graph->colors[i]);
+        }
+      graph->clear_background ();
     }
 }
 
@@ -431,7 +435,6 @@ GsmApplication::GsmApplication()
   mem_graph (NULL),
   net_graph (NULL),
   disk_graph (NULL),
-  gpu_graph (NULL),
 
   disk_list (NULL),
 

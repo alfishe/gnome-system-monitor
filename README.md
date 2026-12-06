@@ -63,9 +63,11 @@ CPU of the app with the same settings, stock 46.0 vs this branch:
 
 ## GPU monitoring (new)
 
-- **Resources tab: GPU section** with a load graph and current load, video
-  memory, power draw and temperature per GPU. Shown only when a supported GPU
-  is found; colors configurable (`gpu-colors` key).
+- **Resources tab: GPU section** with a graph per GPU: load (3D and compute),
+  video memory, video encoder and video decoder, plus current values including
+  power draw, temperature, memory bus load and fan speed (% and RPM). Values a
+  GPU doesn't report are hidden. Shown only when a supported GPU is found and
+  can be queried; colors configurable (`gpu-colors` key).
 - **Processes tab: "% GPU" and "GPU Memory" columns**, placed next to % CPU and
   Memory. Load is the busiest engine (3D/compute, encode, decode) averaged
   since the previous update.
@@ -73,6 +75,11 @@ CPU of the app with the same settings, stock 46.0 vs this branch:
   loaded with `dlopen()` on first use, so there's no build or package
   dependency. A full sample is ~0.65 ms of direct library calls; no process
   is spawned. **AMD** via amdgpu sysfs (no per-process columns yet).
+- **Driver per NVIDIA generation:** RTX 50 (Blackwell) works only with NVIDIA's
+  open kernel modules (`nvidia-driver-580-open`); Maxwell cards such as the GTX
+  980 Ti only with the proprietary ones (`nvidia-driver-580`). System Monitor
+  works with either. With the wrong one the GPU is hidden; `dmesg | grep NVRM`
+  tells why.
 - **Zero overhead without a GPU:** no section, no columns, NVML never loaded.
   The per-process query runs only while a GPU column is visible. A
   runtime-suspended GPU (idle laptop dGPU) shows "Suspended" and isn't woken up.
@@ -108,11 +115,11 @@ allocations).
 ### Prebuilt package
 
 A prebuilt `amd64` package for Ubuntu 24.04 is attached to the
-[v46.0-perf5 release](https://github.com/alfishe/gnome-system-monitor/releases/tag/v46.0-perf5):
+[v46.0-perf7 release](https://github.com/alfishe/gnome-system-monitor/releases/tag/v46.0-perf7):
 
 ```sh
-wget https://github.com/alfishe/gnome-system-monitor/releases/download/v46.0-perf5/gnome-system-monitor_46.0-1build1+perf5_amd64.deb
-sudo apt install ./gnome-system-monitor_46.0-1build1+perf5_amd64.deb
+wget https://github.com/alfishe/gnome-system-monitor/releases/download/v46.0-perf7/gnome-system-monitor_46.0-1build1+perf7_amd64.deb
+sudo apt install ./gnome-system-monitor_46.0-1build1+perf7_amd64.deb
 sudo apt-mark hold gnome-system-monitor
 ```
 
@@ -120,7 +127,7 @@ sudo apt-mark hold gnome-system-monitor
 
 The `packaging/debian/` directory is Ubuntu's packaging for
 `46.0-1build1` with the build switched to LTO + profile-guided optimization.
-It produces `gnome-system-monitor_46.0-1build1+perf5_amd64.deb`, which has a
+It produces `gnome-system-monitor_46.0-1build1+perf7_amd64.deb`, which has a
 higher version than the stock package, so it upgrades it in place.
 
 1. Install the build tools and dependencies:
@@ -153,12 +160,12 @@ higher version than the stock package, so it upgrades it in place.
    replace it with Ubuntu's build:
 
    ```sh
-   sudo apt install ../gnome-system-monitor_46.0-1build1+perf5_amd64.deb
+   sudo apt install ../gnome-system-monitor_46.0-1build1+perf7_amd64.deb
    sudo apt-mark hold gnome-system-monitor
    ```
 
    Check: `apt-mark showhold` lists `gnome-system-monitor`, and
-   `dpkg -l gnome-system-monitor` shows `hi` and version `46.0-1build1+perf5`.
+   `dpkg -l gnome-system-monitor` shows `hi` and version `46.0-1build1+perf7`.
    Restart System Monitor if it was running.
 
 **Updating** to a newer build of this branch: unhold, install, hold again
@@ -168,7 +175,7 @@ higher version than the stock package, so it upgrades it in place.
 git pull && rm -rf debian && cp -r packaging/debian debian
 dpkg-buildpackage -us -uc -b
 sudo apt-mark unhold gnome-system-monitor
-sudo apt install ../gnome-system-monitor_46.0-1build1+perf5_amd64.deb
+sudo apt install ../gnome-system-monitor_46.0-1build1+perf7_amd64.deb
 sudo apt-mark hold gnome-system-monitor
 ```
 

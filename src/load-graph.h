@@ -18,6 +18,16 @@ enum
   LOAD_GRAPH_GPU
 };
 
+/* the curves of a GPU graph, and the order of the gpu-colors setting */
+enum
+{
+  GPU_SERIES_LOAD,
+  GPU_SERIES_MEMORY,
+  GPU_SERIES_ENCODER,
+  GPU_SERIES_DECODER,
+  N_GPU_SERIES
+};
+
 enum
 {
   CPU_TOTAL,
@@ -38,18 +48,22 @@ struct LoadGraphLabels
   GtkLabel *disk_read_total;
   GtkLabel *disk_write;
   GtkLabel *disk_write_total;
-  // one per GPU, see gpu.h
-  std::vector<GtkLabel*> gpu_name;
-  std::vector<GtkLabel*> gpu_load;
-  std::vector<GtkLabel*> gpu_vram;
-  std::vector<GtkLabel*> gpu_power;
-  std::vector<GtkLabel*> gpu_temperature;
+  GtkLabel *gpu_name;
+  GtkLabel *gpu_load;
+  GtkLabel *gpu_vram;
+  GtkLabel *gpu_encoder;
+  GtkLabel *gpu_decoder;
+  GtkLabel *gpu_power;
+  GtkLabel *gpu_temperature;
+  GtkLabel *gpu_memory_bus;
+  GtkLabel *gpu_fan;
 };
 
 struct LoadGraph
   : private procman::NonCopyable
 {
-  LoadGraph (guint type);
+  LoadGraph (guint type,
+             guint gpu_index = 0);
   ~LoadGraph();
 
   unsigned get_num_bars (int height) const;
@@ -62,6 +76,7 @@ struct LoadGraph
 
   guint n;
   gint type;
+  guint gpu_index; /* into gpu_devices(), for LOAD_GRAPH_GPU */
   guint speed;
   guint num_points;
   guint latest;
@@ -80,6 +95,7 @@ struct LoadGraph
   LoadGraphLabels labels;
   GsmColorButton *mem_color_picker;
   GsmColorButton *swap_color_picker;
+  GsmColorButton *gpu_color_pickers[N_GPU_SERIES];
 
   Glib::RefPtr<Gio::Settings> font_settings;
 
