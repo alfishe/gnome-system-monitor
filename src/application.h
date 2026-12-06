@@ -128,8 +128,8 @@ public:
   LoadGraph *mem_graph;
   LoadGraph *net_graph;
   LoadGraph *disk_graph;
-  // NULL if no supported GPU was found
-  LoadGraph *gpu_graph;
+  // one per GPU, empty if no supported GPU was found
+  std::vector<LoadGraph*> gpu_graphs;
 
   GsmDisksView *disk_list;
 
