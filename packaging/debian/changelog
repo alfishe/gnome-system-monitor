@@ -1,3 +1,10 @@
+gnome-system-monitor (46.0-1build1+perf8) noble; urgency=medium
+
+  * GPU: Arm Mali (panthor) on Rockchip: load and clock, video encoder and
+    decoder, memory bus load and temperature.
+
+ -- Local Build <root@localhost>  Tue, 15 Dec 2026 22:00:00 +0000
+
 gnome-system-monitor (46.0-1build1+perf7) noble; urgency=medium
 
   * GPU: a graph per GPU with load, memory, video encoder and decoder curves;

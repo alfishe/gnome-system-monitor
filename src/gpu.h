@@ -19,6 +19,8 @@
  *    on), loaded with dlopen() on first use; a sample is a few direct
  *    library calls, no process is spawned.
  *  - amdgpu: plain sysfs attributes.
+ *  - panthor (Arm Mali, a platform device): devfreq and thermal sysfs, and
+ *    Rockchip's video block load from /proc.
  * A GPU whose PCI device is runtime-suspended (e.g. an idle laptop dGPU)
  * is not queried, as that would wake it up.
  * A GPU that can't be queried (driver failed to initialize it, no NVML)
