@@ -475,6 +475,173 @@ sample () override
   return s;
 }
 };
+
+/* Arm Mali on a system on chip (the panthor driver), through sysfs: the GPU's
+ * devfreq load and clock, the memory controller's devfreq load and the
+ * "gpu-thermal" zone (no fan: a board's PWM output says nothing about whether
+ * one is connected, and there is no tachometer). Video is done by separate
+ * blocks; on Rockchip their load is in /proc/mpp_service/load, filled once
+ * load_interval has been set (by root). Memory is the system's, so there is
+ * no video memory to show. Reading none of these wakes the GPU. */
+
+class MaliGpu: public GpuDevice
+{
+std::string load_path;
+std::string memory_load_path;
+std::string temperature_path;
+std::string device_name;
+
+/* devfreq's "load@frequency": "38@600000000Hz" */
+static bool
+read_devfreq (const std::string&path,
+              double           *load,
+              guint64          *hz)
+{
+  std::string s = read_file (path);
+  auto at = s.find ('@');
+
+  if (at == std::string::npos)
+    return false;
+
+  *load = MIN (1.0, g_ascii_strtoull (s.c_str (), NULL, 10) / 100.0);
+  if (hz)
+    *hz = g_ascii_strtoull (s.c_str () + at + 1, NULL, 10);
+  return true;
+}
+
+/* The mean utilization of the video blocks whose name holds @block, or -1. */
+static double
+video_load (const std::string&table,
+            const char       *block)
+{
+  double sum = 0;
+  int cores = 0;
+
+  for (size_t pos = table.find (block); pos != std::string::npos; pos = table.find (block, pos + 1))
+    {
+      size_t end = table.find ('\n', pos);
+      size_t value = table.find ("utilization:", pos);
+      if (value == std::string::npos || value > end)
+        continue;
+      sum += g_ascii_strtod (table.c_str () + value + strlen ("utilization:"), NULL);
+      cores++;
+    }
+  return cores ? MIN (1.0, sum / cores / 100.0) : -1;
+}
+
+public:
+MaliGpu (const std::string&device_path,
+         const std::string&devfreq_name)
+  : load_path (device_path + "/devfreq/" + devfreq_name + "/load"),
+    device_name (_("Mali GPU"))
+{
+  memory_load_path = "/sys/class/devfreq/dmc/load";
+
+  if (DIR *dir = opendir ("/sys/class/thermal"))
+    {
+      while (struct dirent *e = readdir (dir))
+        {
+          std::string zone = std::string ("/sys/class/thermal/") + e->d_name;
+          std::string type = read_file (zone + "/type");
+          if (type == "gpu-thermal" || type == "gpu_thermal")
+            temperature_path = zone + "/temp";
+        }
+      closedir (dir);
+    }
+}
+
+bool
+usable () override
+{
+  double load;
+
+  return read_devfreq (load_path, &load, NULL);
+}
+
+/* with the clock of the last sample: the load means little without it */
+std::string
+name () override
+{
+  return device_name;
+}
+
+GpuSample
+sample () override
+{
+  GpuSample s;
+  guint64 value, hz = 0;
+  double load;
+
+  if (read_devfreq (load_path, &load, &hz))
+    {
+      s.load = load;
+      // Translators: GPU name and clock: Mali GPU, 600 MHz
+      gchar *text = g_strdup_printf (_("%s, %u MHz"), _("Mali GPU"), (unsigned) (hz / 1000000));
+      device_name = text;
+      g_free (text);
+    }
+  if (read_devfreq (memory_load_path, &load, NULL))
+    s.memory_bus = load;
+
+  // longer than read_file()'s buffer
+  gchar *table = NULL;
+  if (g_file_get_contents ("/proc/mpp_service/load", &table, NULL, NULL))
+    {
+      s.encoder = video_load (table, "rkvenc");
+      s.decoder = MAX (video_load (table, "rkvdec"), video_load (table, "av1d"));
+      g_free (table);
+    }
+
+  if (!temperature_path.empty () && read_u64 (temperature_path, &value))
+    s.temperature = value / 1000.0;     // millidegrees
+
+  return s;
+}
+};
+
+/* Mali GPUs are platform devices, found by their DRM card. */
+static void
+probe_mali (std::vector<std::unique_ptr<GpuDevice> >&gpus)
+{
+  DIR *dir = opendir ("/sys/class/drm");
+
+  if (!dir)
+    return;
+
+  while (struct dirent *e = readdir (dir))
+    {
+      // cardN, not the connectors (cardN-HDMI-A-1)
+      if (strncmp (e->d_name, "card", 4) != 0 || strchr (e->d_name, '-'))
+        continue;
+      std::string device = std::string ("/sys/class/drm/") + e->d_name + "/device";
+
+      char *driver_link = g_file_read_link ((device + "/driver").c_str (), NULL);
+      if (!driver_link)
+        continue;
+      gchar *driver = g_path_get_basename (driver_link);
+      bool mali = strcmp (driver, "panthor") == 0;
+      g_free (driver);
+      g_free (driver_link);
+      if (!mali)
+        continue;
+
+      // its one devfreq device, named as the platform device
+      DIR *devfreq = opendir ((device + "/devfreq").c_str ());
+      if (!devfreq)
+        continue;
+      while (struct dirent *f = readdir (devfreq))
+        {
+          if (f->d_name[0] == '.')
+            continue;
+          std::unique_ptr<GpuDevice> gpu (new MaliGpu (device, f->d_name));
+          if (gpu->usable ())
+            gpus.push_back (std::move (gpu));
+          break;
+        }
+      closedir (devfreq);
+    }
+  closedir (dir);
+}
 }
 
 
@@ -483,18 +650,17 @@ probe_gpus ()
 {
   std::vector<std::unique_ptr<GpuDevice> > gpus;
   const std::string base = "/sys/bus/pci/devices";
-  DIR *dir = opendir (base.c_str ());
-
-  if (!dir)
-    return gpus;
-
   std::vector<std::string> addresses;
-  while (struct dirent *e = readdir (dir))
+
+  if (DIR *dir = opendir (base.c_str ()))
     {
-      if (e->d_name[0] != '.')
-        addresses.push_back (e->d_name);
+      while (struct dirent *e = readdir (dir))
+        {
+          if (e->d_name[0] != '.')
+            addresses.push_back (e->d_name);
+        }
+      closedir (dir);
     }
-  closedir (dir);
   std::sort (addresses.begin (), addresses.end ());
 
   for (const auto&address : addresses)
@@ -523,6 +689,7 @@ probe_gpus ()
         gpus.push_back (std::move (gpu));
     }
 
+  probe_mali (gpus);
   return gpus;
 }
 
