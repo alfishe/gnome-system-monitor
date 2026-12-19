@@ -19,6 +19,9 @@
  *    on), loaded with dlopen() on first use; a sample is a few direct
  *    library calls, no process is spawned.
  *  - amdgpu: plain sysfs attributes.
+ *  - i915, xe (Intel): each DRM client's engine time and memory from
+ *    /proc/<pid>/fdinfo (of the processes the user may inspect), and the
+ *    clock from sysfs.
  *  - panthor (Arm Mali, a platform device): devfreq and thermal sysfs, and
  *    Rockchip's video block load from /proc.
  * A GPU whose PCI device is runtime-suspended (e.g. an idle laptop dGPU)
@@ -69,12 +72,49 @@ has_process_stats () const
 {
   return false;
 }
+/* whether encoding and decoding run on the same engines (Intel): their
+ * load is reported as the decoder's and shown as "Video" */
+virtual bool
+video_engines_shared () const
+{
+  return false;
+}
 };
+
+/* One DRM client's use of a GPU as its /proc/<pid>/fdinfo entry tells it
+ * (drivers that report it, e.g. i915 and xe). */
+enum
+{
+  DRM_ENGINE_3D,              /* render and compute */
+  DRM_ENGINE_VIDEO,           /* video encode and decode */
+  DRM_ENGINE_COPY,
+  N_DRM_ENGINES
+};
+
+struct DrmClientUse
+{
+  guint64 client_id = 0;
+  guint64 busy[N_DRM_ENGINES] = {};   /* ns (i915) or GPU clock cycles (xe) */
+  guint64 total[N_DRM_ENGINES] = {};  /* xe: the GPU clock's cycles then */
+  guint64 memory = 0;                 /* bytes resident */
+  unsigned video_engines = 1;         /* video engines the client may use */
+};
+
+/* Adds an fdinfo entry's counters to @use; false if it is no DRM client. */
+bool   drm_fdinfo_parse (const char *text,
+                         DrmClientUse *use);
+
+/* Busy fraction (several engines of a class can each be busy) of @engine
+ * between two readings @elapsed us apart, or -1 if the counter went back. */
+double drm_engine_busy (const DrmClientUse&now,
+                        const DrmClientUse&before,
+                        int engine,
+                        gint64 elapsed);
 
 /* Supported GPUs of this machine that can be queried, probed once. */
 const std::vector<std::unique_ptr<GpuDevice> >&gpu_devices ();
 
-/* Whether any GPU reports per-process use (only NVIDIA for now). */
+/* Whether any GPU reports per-process use (NVIDIA and Intel). */
 bool                                           gpu_has_process_stats ();
 
 /* Per-process use of all GPUs, since the previous call for the load. */

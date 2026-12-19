@@ -330,7 +330,8 @@ create_gpu_section (GsmApplication *app,
         { _("GPU"), labels->gpu_load },
         { _("Memory"), labels->gpu_vram },
         { _("Video Encode"), labels->gpu_encoder },
-        { _("Video Decode"), labels->gpu_decoder },
+        // one value for engines that do both (Intel)
+        { gpu_devices ()[i]->video_engines_shared () ? _("Video") : _("Video Decode"), labels->gpu_decoder },
       };
 
       GtkGrid *column = create_gpu_column (GTK_BOX (columns));
