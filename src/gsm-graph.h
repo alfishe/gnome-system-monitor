@@ -82,8 +82,6 @@ struct _GsmGraphPrivate
   
   // internal usage for animations
   
-  // a new data sample is taken every speed * frames_per_unit ms
-  guint frames_per_unit;
   gboolean sampling;
   // monotonic time (us) of the latest sample
   gint64 last_sample_time;
@@ -180,7 +178,6 @@ guint               gsm_graph_get_num_points (GsmGraph*);
 guint64             gsm_graph_get_max_value (GsmGraph*);
 
 // temporary exported methods for the migration
-guint               gsm_graph_get_frames_per_unit (GsmGraph*);
 guint               gsm_graph_get_indent (GsmGraph*);
 double              gsm_graph_get_right_margin (GsmGraph*);
 guint               gsm_graph_get_num_bars (GsmGraph*, gint);

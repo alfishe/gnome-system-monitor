@@ -161,7 +161,6 @@ paint_background (LoadGraph *graph,
   PangoContext *pango_context;
   PangoFontDescription *font_desc;
   PangoLayout *layout;
-  guint frames_per_unit = gsm_graph_get_frames_per_unit (graph->disp);
   double fontsize = gsm_graph_get_font_size (graph->disp);
   double rmargin = gsm_graph_get_right_margin (graph->disp);
   guint num_bars = gsm_graph_get_num_bars (graph->disp, height + (2 * FRAME_WIDTH));
@@ -171,7 +170,6 @@ paint_background (LoadGraph *graph,
 
   /* Graph length */
   const unsigned total_seconds = graph->speed * (graph->num_points - 2) / 1000;
-  guint scale = gtk_widget_get_scale_factor (GTK_WIDGET (graph->disp));
 
   cairo_save (cr);
 

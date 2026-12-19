@@ -192,7 +192,7 @@ gsm_graph_get_sample_period (GsmGraph *self)
 {
   GsmGraphPrivate *priv = gsm_graph_get_instance_private (self);
 
-  return MAX (priv->speed * priv->frames_per_unit, 1);
+  return MAX (priv->speed, 1);
 }
 
 /* Rate of the scrolling animation */
@@ -466,10 +466,7 @@ gsm_graph_init (GsmGraph *self)
   priv->draw = FALSE;
   priv->logarithmic_scale = FALSE;
   
-  // FIXME:
-  // on configure, frames_per_unit = graph->draw_width/num_points;
-  // knock FRAMES down to 10 until cairo gets faster
-  priv->frames_per_unit = 10;
+  priv->speed = 1000;
   priv->fontsize = 8.0;
   priv->num_points = 60;
   priv->indent = 18;
@@ -542,7 +539,6 @@ void gsm_graph_set_speed (GsmGraph *self, guint speed)
 {
   g_return_if_fail (GSM_IS_GRAPH (self));
   GsmGraphPrivate *priv = gsm_graph_get_instance_private (self);
-  guint drawing_refresh_speed = speed;
 
   if (priv->speed != speed) {
     priv->speed = speed;
@@ -550,7 +546,6 @@ void gsm_graph_set_speed (GsmGraph *self, guint speed)
       /* restarts the shared clock with the new period */
       gsm_graph_set_sampling (self, FALSE);
       gsm_graph_set_sampling (self, TRUE);
-      gsm_graph_clear_background (self);
     }
     gsm_graph_clear_background (self);
   }
@@ -560,7 +555,6 @@ void gsm_graph_set_data_function (GsmGraph *self, GSourceFunc function, gpointer
 {
   g_return_if_fail (GSM_IS_GRAPH (self));
   GsmGraphPrivate *priv = gsm_graph_get_instance_private (self);
-  guint drawing_refresh_speed = priv->speed;
 
   priv->data_function = function;
   priv->update_data = data;
@@ -682,15 +676,6 @@ gsm_graph_get_speed (GsmGraph *self)
   GsmGraphPrivate *priv = gsm_graph_get_instance_private (self);
 
   return priv->speed;
-}
-
-guint
-gsm_graph_get_frames_per_unit (GsmGraph *self)
-{   
-  g_return_val_if_fail (GSM_IS_GRAPH (self), 0);
-  GsmGraphPrivate *priv = gsm_graph_get_instance_private (self);
-
-  return priv->frames_per_unit;
 }
 
 double

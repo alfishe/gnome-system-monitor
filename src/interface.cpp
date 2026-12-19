@@ -209,7 +209,7 @@ static void
 cb_gpu_color_changed (GsmColorButton *cp,
                       gpointer        data)
 {
-  auto app = GsmApplication::get ();
+  auto *app = &GsmApplication::get ();
   guint index = GPOINTER_TO_UINT (data);
   std::vector<Glib::ustring> colors;
 
