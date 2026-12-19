@@ -3,6 +3,7 @@ Section: gnome
 Maintainer: Debian GNOME Maintainers <pkg-gnome-maintainers@lists.alioth.debian.org>
 Uploaders: Jeremy Bícha <jbicha@ubuntu.com>
 Build-Depends: appstream <!nocheck>,
+               dbus-daemon,
                debhelper-compat (= 13),
                desktop-file-utils <!nocheck>,
                docbook-to-man,

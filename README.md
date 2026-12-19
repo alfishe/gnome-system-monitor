@@ -80,6 +80,11 @@ CPU of the app with the same settings, stock 46.0 vs this branch:
   `/proc/mpp_service/load`, once something with root has written an interval to
   `/proc/mpp_service/load_interval` (e.g. a tmpfiles.d rule). No video memory
   (the GPU uses the system's) and no per-process columns.
+- **Intel** (`i915` and `xe`) via the DRM fdinfo files in `/proc/<pid>/fdinfo`
+  (no root): render/compute and video engine load, clock from sysfs, and the
+  per-process columns. Only processes of the same user are counted (the kernel
+  hides other users' fdinfo). Intel and NVIDIA GPUs in one machine (hybrid
+  laptops) are shown side by side.
 - **Driver per NVIDIA generation:** RTX 50 (Blackwell) works only with NVIDIA's
   open kernel modules (`nvidia-driver-580-open`); Maxwell cards such as the GTX
   980 Ti only with the proprietary ones (`nvidia-driver-580`). System Monitor
