@@ -146,6 +146,7 @@ executable(meson.project_name(),
 unit_tests = executable('unit_tests',
   [
     'test/cgroups.cpp',
+    'test/gpu.cpp',
     'test/join.cpp'
   ],
   dependencies: [

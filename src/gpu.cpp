@@ -10,6 +10,7 @@
 #include <glib/gi18n.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 
@@ -476,6 +477,347 @@ sample () override
 }
 };
 
+}
+
+/* DRM clients' use, from /proc/<pid>/fdinfo (see gpu.h) */
+
+/* "123 ns", "4096 KiB" or "12" as a number of the base unit */
+static guint64
+parse_value (const char *s)
+{
+  char *end;
+  guint64 v = g_ascii_strtoull (s, &end, 10);
+
+  while (*end == ' ' || *end == '\t')
+    end++;
+  if (g_str_has_prefix (end, "KiB"))
+    v <<= 10;
+  else if (g_str_has_prefix (end, "MiB"))
+    v <<= 20;
+  else if (g_str_has_prefix (end, "GiB"))
+    v <<= 30;
+  return v;
+}
+
+static int
+engine_of (const char *name)
+{
+  // i915: render, copy, video, video-enhance, compute; xe: rcs, bcs, vcs, vecs, ccs
+  if (!strcmp (name, "render") || !strcmp (name, "compute") || !strcmp (name, "rcs") || !strcmp (name, "ccs"))
+    return DRM_ENGINE_3D;
+  if (!strcmp (name, "video") || !strcmp (name, "vcs"))
+    return DRM_ENGINE_VIDEO;
+  if (!strcmp (name, "copy") || !strcmp (name, "bcs"))
+    return DRM_ENGINE_COPY;
+  return -1;
+}
+
+bool
+drm_fdinfo_parse (const char   *text,
+                  DrmClientUse *use)
+{
+  bool has_id = false;
+  gchar **lines = g_strsplit (text, "\n", -1);
+
+  for (gchar **l = lines; *l; l++)
+    {
+      char *colon = strchr (*l, ':');
+      if (!colon)
+        continue;
+      *colon = '\0';
+      const char *key = *l, *value = colon + 1;
+      int e;
+      if (!strcmp (key, "drm-client-id"))
+        use->client_id = g_ascii_strtoull (value, NULL, 10), has_id = true;
+      else if (g_str_has_prefix (key, "drm-engine-capacity-"))
+        {
+          if (engine_of (key + 20) == DRM_ENGINE_VIDEO)
+            use->video_engines = MAX (use->video_engines, (unsigned) g_ascii_strtoull (value, NULL, 10));
+        }
+      else if (g_str_has_prefix (key, "drm-engine-") && (e = engine_of (key + 11)) >= 0)
+        use->busy[e] += parse_value (value);
+      else if (g_str_has_prefix (key, "drm-cycles-") && (e = engine_of (key + 11)) >= 0)
+        use->busy[e] += parse_value (value);
+      else if (g_str_has_prefix (key, "drm-total-cycles-") && (e = engine_of (key + 17)) >= 0)
+        use->total[e] = MAX (use->total[e], parse_value (value));
+      else if (g_str_has_prefix (key, "drm-resident-"))
+        use->memory += parse_value (value);
+    }
+  g_strfreev (lines);
+  return has_id;
+}
+
+double
+drm_engine_busy (const DrmClientUse&now,
+                 const DrmClientUse&before,
+                 int                 engine,
+                 gint64              elapsed)
+{
+  if (now.busy[engine] < before.busy[engine] || elapsed <= 0)
+    return -1;
+  if (now.total[engine])        // xe: cycles of the GPU's clock
+    return now.total[engine] > before.total[engine]
+           ? (double) (now.busy[engine] - before.busy[engine]) / (now.total[engine] - before.total[engine])
+           : 0;
+  return (now.busy[engine] - before.busy[engine]) / (elapsed * 1000.0);
+}
+
+namespace {
+
+/* Intel (i915 and xe drivers). There is no load attribute in sysfs, and
+ * the engine counters of i915's perf PMU need CAP_PERFMON. Each DRM client
+ * (an open /dev/dri file) reports its own engine time in
+ * /proc/<pid>/fdinfo, though: summed over the clients that is the GPU's
+ * load, and per process it gives the Processes tab columns. Only the
+ * processes whose descriptors may be read (the user's own) are seen; the
+ * desktop's compositor and apps are among them. Which descriptors are DRM
+ * clients is found by a full scan of /proc every few seconds (~5 ms with
+ * 2500 descriptors); a sample reads only those clients' fdinfo.
+ * Encoding and decoding run on the same video engines, shown as one
+ * "Video" value. The clock is in sysfs; an integrated GPU has no memory,
+ * temperature or power of its own that a user may read. */
+
+class IntelGpu: public GpuDevice
+{
+struct Client: DrmClientUse
+{
+  pid_t pid;
+};
+
+/* clients by id, with their counters at the previous sample or query */
+typedef std::unordered_map<guint64, Client> Clients;
+
+std::string pci_path;
+std::string address;
+std::string freq_path;
+std::string device_name;
+std::string model;
+unsigned video_engines = 1;      /* how many there are (a client says) */
+
+std::vector<std::pair<pid_t, std::string> > fdinfo;     /* the clients' fdinfo files */
+gint64 scanned = 0;
+Clients sample_prev;
+gint64 sample_time = 0;
+Clients process_prev;
+gint64 process_time = 0;
+
+/* Finds the descriptors of all readable processes that are DRM files of
+ * this GPU. */
+void
+scan ()
+{
+  fdinfo.clear ();
+  DIR *proc = opendir ("/proc");
+  if (!proc)
+    return;
+
+  while (struct dirent *p = readdir (proc))
+    {
+      if (!g_ascii_isdigit (p->d_name[0]))
+        continue;
+      std::string fd_dir = std::string ("/proc/") + p->d_name + "/fd";
+      DIR *fds = opendir (fd_dir.c_str ());
+      if (!fds)
+        continue;           // another user's process, or gone
+      while (struct dirent *f = readdir (fds))
+        {
+          if (f->d_name[0] == '.')
+            continue;
+          char target[64];
+          ssize_t n = readlinkat (dirfd (fds), f->d_name, target, sizeof target - 1);
+          if (n <= 0)
+            continue;
+          target[n] = '\0';
+          if (strncmp (target, "/dev/dri/", 9) != 0)
+            continue;
+          std::string info = std::string ("/proc/") + p->d_name + "/fdinfo/" + f->d_name;
+          gchar *text = NULL;
+          if (g_file_get_contents (info.c_str (), &text, NULL, NULL))
+            {
+              const char *pdev = strstr (text, "drm-pdev:");
+              if (pdev && g_str_has_prefix (pdev + 9 + strspn (pdev + 9, " \t"), address.c_str ()))
+                fdinfo.emplace_back (atoi (p->d_name), info);
+              g_free (text);
+            }
+        }
+      closedir (fds);
+    }
+  closedir (proc);
+  scanned = g_get_monotonic_time ();
+}
+
+/* The current counters of each client of this GPU, by client id (a client
+ * shared by several descriptors or processes is counted once). */
+Clients
+read_clients ()
+{
+  if (g_get_monotonic_time () - scanned > 5 * G_TIME_SPAN_SECOND)
+    scan ();
+
+  Clients clients;
+  for (const auto&[pid, path] : fdinfo)
+    {
+      gchar *text = NULL;
+      if (!g_file_get_contents (path.c_str (), &text, NULL, NULL))
+        continue;               // closed since the scan
+
+      Client c;
+      c.pid = pid;
+      bool ok = drm_fdinfo_parse (text, &c);
+      g_free (text);
+      if (ok)
+        {
+          video_engines = MAX (video_engines, c.video_engines);
+          clients.emplace (c.client_id, c);
+        }
+    }
+  return clients;
+}
+
+/* Busy fraction of engine class @e of client @id since @prev, or -1 if it
+ * is new there. */
+static double
+busy (const Client&c,
+      const Clients&prev,
+      guint64 id,
+      int e,
+      gint64 elapsed)
+{
+  auto it = prev.find (id);
+
+  return it == prev.end () ? -1 : drm_engine_busy (c, it->second, e, elapsed);
+}
+
+public:
+IntelGpu (const std::string&pci_path,
+          const std::string&address)
+  : pci_path (pci_path),
+    address (address)
+{
+  // the PCI database's name, as udev stored it: "TigerLake-H GT1 [UHD Graphics]"
+  gchar *udev = NULL;
+  if (g_file_get_contents (("/run/udev/data/+pci:" + address).c_str (), &udev, NULL, NULL))
+    {
+      const char *m = strstr (udev, "E:ID_MODEL_FROM_DATABASE=");
+      if (m)
+        model = std::string (m + 25, strcspn (m + 25, "\n"));
+      g_free (udev);
+    }
+  if (model.empty ())
+    model = _("Intel GPU");
+  device_name = model;
+
+  std::string drm = pci_path + "/drm";
+  if (DIR *dir = opendir (drm.c_str ()))
+    {
+      while (struct dirent *e = readdir (dir))
+        {
+          if (strncmp (e->d_name, "card", 4) != 0)
+            continue;
+          for (const char *file : { "/gt/gt0/rps_act_freq_mhz", "/gt_act_freq_mhz" })
+            {
+              std::string path = drm + "/" + e->d_name + file;
+              if (freq_path.empty () && access (path.c_str (), R_OK) == 0)
+                freq_path = path;
+            }
+        }
+      closedir (dir);
+    }
+  std::string xe_freq = pci_path + "/tile0/gt0/freq0/act_freq";
+  if (freq_path.empty () && access (xe_freq.c_str (), R_OK) == 0)
+    freq_path = xe_freq;
+}
+
+bool
+usable () override
+{
+  scan ();
+  return true;
+}
+
+std::string
+name () override
+{
+  return device_name;
+}
+
+bool
+video_engines_shared () const override
+{
+  return true;
+}
+
+GpuSample
+sample () override
+{
+  GpuSample s;
+  gint64 now = g_get_monotonic_time ();
+  Clients clients = read_clients ();
+  double load[N_DRM_ENGINES] = {};
+
+  for (const auto&[id, c] : clients)
+    for (int e = 0; e < N_DRM_ENGINES; e++)
+      {
+        double b = busy (c, sample_prev, id, e, now - sample_time);
+        if (b > 0)
+          load[e] += b;
+      }
+  // nothing to compare the first sample with
+  if (sample_time)
+    {
+      s.load = MIN (1.0, load[DRM_ENGINE_3D]);
+      s.decoder = MIN (1.0, load[DRM_ENGINE_VIDEO] / video_engines);
+    }
+  sample_prev = std::move (clients);
+  sample_time = now;
+
+  // the clock, while the GPU is awake (0 in its sleep state)
+  guint64 mhz;
+  device_name = model;
+  if (!freq_path.empty () && read_u64 (freq_path, &mhz) && mhz)
+    {
+      // Translators: GPU name and clock: Mali GPU, 600 MHz
+      gchar *text = g_strdup_printf (_("%s, %u MHz"), model.c_str (), (unsigned) mhz);
+      device_name = text;
+      g_free (text);
+    }
+  return s;
+}
+
+bool
+has_process_stats () const override
+{
+  return true;
+}
+
+void
+add_process_stats (GpuProcessMap&stats) override
+{
+  gint64 now = g_get_monotonic_time ();
+  Clients clients = read_clients ();
+  std::unordered_map<pid_t, std::array<double, N_DRM_ENGINES> > loads;
+
+  for (const auto&[id, c] : clients)
+    {
+      auto&l = loads[c.pid];
+      for (int e = 0; e < N_DRM_ENGINES; e++)
+        {
+          double b = busy (c, process_prev, id, e, now - process_time);
+          if (b > 0)
+            l[e] += b;
+        }
+      stats[c.pid].memory += c.memory;
+    }
+  for (auto&[pid, l] : loads)
+    {
+      double busiest = MAX (l[DRM_ENGINE_3D], MAX (l[DRM_ENGINE_VIDEO] / video_engines, l[DRM_ENGINE_COPY]));
+      stats[pid].load += MIN (1.0, busiest) * 100.0;
+    }
+  process_prev = std::move (clients);
+  process_time = now;
+}
+};
+
 /* Arm Mali on a system on chip (the panthor driver), through sysfs: the GPU's
  * devfreq load and clock, the memory controller's devfreq load and the
  * "gpu-thermal" zone (no fan: a board's PWM output says nothing about whether
@@ -684,6 +1026,8 @@ probe_gpus ()
         gpu.reset (new NvidiaGpu (path, address));
       else if (driver == "amdgpu")
         gpu.reset (new AmdGpu (path));
+      else if (driver == "i915" || driver == "xe")
+        gpu.reset (new IntelGpu (path, address));
 
       if (gpu && gpu->usable ())
         gpus.push_back (std::move (gpu));

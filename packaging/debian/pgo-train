@@ -10,9 +10,11 @@ cp "$(dirname "$bin")"/*.gschema.xml "$(dirname "$bin")"/*.enums.xml "$schemas"/
 glib-compile-schemas "$schemas"
 export GSETTINGS_SCHEMA_DIR="$schemas"
 
+# on its own session bus: on the desktop's, the tab option would only be
+# passed to a System Monitor the user already has open
 for tab in -r -p -f -r -p; do
   echo "PGO training: $tab"
-  LD_PRELOAD="$dir/pgo-quit.so" PGO_SECONDS=20 "$bin" $tab >/dev/null 2>&1
+  LD_PRELOAD="$dir/pgo-quit.so" PGO_SECONDS=20 dbus-run-session -- "$bin" $tab >/dev/null 2>&1
 done
 rm -rf "$schemas"
 n=$(find "$(dirname "$bin")" -name '*.gcda' | wc -l)

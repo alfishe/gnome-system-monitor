@@ -46,8 +46,6 @@ override_dh_installchangelogs:
 execute_after_dh_auto_clean:
 	rm -f debian/pgo-quit.so
 
-override_dh_gnome_clean:
-
 # The code formatting test (only run when uncrustify is installed) already
 # fails on upstream files; the package build runs the data validation tests.
 override_dh_auto_test:

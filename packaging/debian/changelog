@@ -1,58 +1,95 @@
-gnome-system-monitor (46.0-1build1+perf8) noble; urgency=medium
+gnome-system-monitor (49.1-2+perf1) resolute; urgency=medium
 
-  * GPU: Arm Mali (panthor) on Rockchip: load and clock, video encoder and
-    decoder, memory bus load and temperature.
+  * This branch's changes on 49.1 for Ubuntu 26.04: cached and smoothly
+    scrolled graphs on one sampling clock, faster process table updates,
+    disk stats read directly, leak fixes, and GPU monitoring (NVIDIA, AMD,
+    Arm Mali and Intel) on the Resources and Processes tabs.
+  * LTO and profile-guided build.
 
- -- Local Build <root@localhost>  Tue, 15 Dec 2026 22:00:00 +0000
+ -- Local Build <root@localhost>  Sat, 19 Dec 2026 15:00:00 +0000
 
-gnome-system-monitor (46.0-1build1+perf7) noble; urgency=medium
+gnome-system-monitor (49.1-2) unstable; urgency=medium
 
-  * GPU: a graph per GPU with load, memory, video encoder and decoder curves;
-    show the memory bus load.
+  * Remove unnecessary Priority: optional field
+  * Stop using dh-sequence-gnome
 
- -- Local Build <root@localhost>  Sat, 05 Dec 2026 19:00:00 +0000
+ -- Jeremy Bícha <jbicha@ubuntu.com>  Tue, 16 Dec 2025 17:01:34 -0500
 
-gnome-system-monitor (46.0-1build1+perf6) noble; urgency=medium
+gnome-system-monitor (49.1-1) unstable; urgency=medium
 
-  * GPU: hide the section and process columns if the GPU can't be queried
-    (e.g. the loaded NVIDIA kernel modules don't support it).
-  * GPU: show fan speed; hide values the GPU doesn't report.
+  * New upstream release
 
- -- Local Build <root@localhost>  Sat, 05 Dec 2026 18:30:00 +0000
+ -- Jeremy Bícha <jbicha@ubuntu.com>  Mon, 13 Oct 2025 19:08:12 -0400
 
-gnome-system-monitor (46.0-1build1+perf5) noble; urgency=medium
+gnome-system-monitor (49.0-1) unstable; urgency=medium
 
-  * Local build of perf/graph-rendering (d2d2884).
-  * Processes: % GPU and GPU Memory placed next to % CPU and Memory.
-  * Fix memory leaks: color button (every redraw), memory label,
-    SELinux context, File Systems icons and mount names.
-  * Arrow icons rasterized once and shared; GPU legend in two columns.
+  * New upstream release
 
- -- Local Build <root@localhost>  Wed, 25 Nov 2026 17:45:49 -0500
+ -- Jeremy Bícha <jbicha@ubuntu.com>  Mon, 15 Sep 2025 07:38:25 -0400
 
-gnome-system-monitor (46.0-1build1+perf3) noble; urgency=medium
+gnome-system-monitor (49~rc-1) unstable; urgency=medium
 
-  * Local build of perf/graph-rendering (71baf4b).
-  * Resources: GPU section (load graph, memory, power, temperature).
-  * Processes: % GPU and GPU Memory columns (NVIDIA).
+  * New upstream release
+  * Remove obsolete Build-Depends: libxml2-dev
+  * Remove obsolete Rules-Requires-Root: no field
+  * Remove old FSF address from debian/copyright
+  * Bump Standards Version to 4.7.2
 
- -- Local Build <root@localhost>  Wed, 25 Nov 2026 16:39:34 -0500
+ -- Jeremy Bícha <jbicha@ubuntu.com>  Fri, 05 Sep 2025 18:01:44 -0400
 
-gnome-system-monitor (46.0-1build1+perf2) noble; urgency=medium
+gnome-system-monitor (48.1-2) unstable; urgency=medium
 
-  * Local build of perf/graph-rendering (944bc00): cached graph rendering,
-    shared 30 fps animation/sampling clocks, direct disk stats, cached
-    translations, cheaper process table updates.
-  * Build with LTO and PGO (trained on the Resources, Processes and
-    File Systems tabs).
+  * Team upload
+  * Replace build-dep on obsolete appstream-util with appstream
 
- -- Local Build <root@localhost>  Wed, 25 Nov 2026 16:07:55 -0500
+ -- Matthias Klumpp <mak@debian.org>  Sat, 03 May 2025 08:48:03 +0200
 
-gnome-system-monitor (46.0-1build1) noble; urgency=medium
+gnome-system-monitor (48.1-1) unstable; urgency=medium
 
-  * No-change rebuild for CVE-2024-3094
+  * New upstream release
 
- -- Steve Langasek <steve.langasek@ubuntu.com>  Sun, 31 Mar 2024 06:12:43 +0000
+ -- Jeremy Bícha <jbicha@ubuntu.com>  Thu, 17 Apr 2025 10:47:20 -0400
+
+gnome-system-monitor (48.0-1) unstable; urgency=medium
+
+  * New upstream release
+
+ -- Jeremy Bícha <jbicha@ubuntu.com>  Mon, 17 Mar 2025 08:59:25 -0400
+
+gnome-system-monitor (48~rc-1) unstable; urgency=medium
+
+  * New upstream release
+
+ -- Jeremy Bícha <jbicha@ubuntu.com>  Thu, 06 Mar 2025 14:08:54 -0500
+
+gnome-system-monitor (48~beta-1) unstable; urgency=medium
+
+  * New upstream release
+  * Add Build-Depends: libcatch2-dev
+
+ -- Jeremy Bícha <jbicha@ubuntu.com>  Wed, 05 Feb 2025 16:59:47 -0500
+
+gnome-system-monitor (47.0-1) unstable; urgency=medium
+
+  * New upstream release
+  * Release to unstable
+
+ -- Jeremy Bícha <jbicha@ubuntu.com>  Mon, 16 Sep 2024 08:06:02 -0400
+
+gnome-system-monitor (47~rc-1) experimental; urgency=medium
+
+  * Team upload
+  * New upstream release
+
+ -- Nathan Pratta Teodosio <nathan.teodosio@canonical.com>  Thu, 05 Sep 2024 14:53:56 +0200
+
+gnome-system-monitor (47~beta-1) experimental; urgency=medium
+
+  * New upstream release
+  * Bump minimum libadwaita
+  * Bump Standards Version to 4.7.0
+
+ -- Jeremy Bícha <jbicha@ubuntu.com>  Fri, 09 Aug 2024 14:55:09 -0400
 
 gnome-system-monitor (46.0-1) unstable; urgency=medium
 
