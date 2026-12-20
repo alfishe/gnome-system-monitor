@@ -13,6 +13,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_set>
 
 /* Reads a small sysfs/proc file; empty if it can't be read. */
 static std::string
@@ -79,6 +80,16 @@ struct nvmlProcessInfo_t
   unsigned long long usedGpuMemory;
   unsigned gpuInstanceId, computeInstanceId;
 };
+/* utilization by domain: 0 the GPU, 1 the memory bus (frame buffer), 2 the
+ * video engines (the busier of the encoders and the decoders), 3 PCIe */
+struct nvmlGpuDynamicPstatesInfo_t
+{
+  unsigned flags;
+  struct
+  {
+    unsigned bIsPresent, percentage, incThreshold, decThreshold;
+  } utilization[8];
+};
 struct nvmlProcessUtilizationSample_t
 {
   unsigned pid;
@@ -144,6 +155,8 @@ struct Nvml
                                       nvmlProcessUtilizationSample_t *,
                                       unsigned *,
                                       unsigned long long);
+  int (*DeviceGetDynamicPstatesInfo) (nvmlDevice_t,
+                                      nvmlGpuDynamicPstatesInfo_t *);
 
   /* Loads and initializes NVML on first use; false if unavailable. */
   bool
@@ -184,6 +197,7 @@ struct Nvml
       if (!DeviceGetComputeRunningProcesses)
         DeviceGetComputeRunningProcesses = (ProcessListFunc)dlsym (lib, sym);
     DeviceGetProcessUtilization = (decltype (DeviceGetProcessUtilization))dlsym (lib, "nvmlDeviceGetProcessUtilization");
+    DeviceGetDynamicPstatesInfo = (decltype (DeviceGetDynamicPstatesInfo))dlsym (lib, "nvmlDeviceGetDynamicPstatesInfo");
 
     if (!init || !DeviceGetHandleByPciBusId || !DeviceGetName || !DeviceGetUtilizationRates
         || !DeviceGetMemoryInfo || !DeviceGetPowerUsage || !DeviceGetTemperature || init () != NVML_SUCCESS)
@@ -210,6 +224,9 @@ nvmlDevice_t device = nullptr;
 unsigned long long last_utilization_sample = 0;
 std::vector<nvmlProcessInfo_t> processes;
 std::vector<nvmlProcessUtilizationSample_t> samples;
+bool video_queried = false;     /* has_encoder and has_decoder are known */
+bool has_encoder = false;
+bool has_decoder = false;
 
 /* Gets the NVML handle on first use; false if the GPU can't be queried
    * now (NVML calls would wake a runtime-suspended GPU). */
@@ -304,18 +321,48 @@ sample (bool details) override
       return s;
     }
 
+  // Each utilization query is a round trip through the driver of ~0.7-1.2 ms
+  // of CPU time. The dynamic P-states one returns the GPU's, the memory
+  // bus' and the video engines' in one; the encoder and the decoder are
+  // asked apart only while the video engines are busy.
+  nvmlGpuDynamicPstatesInfo_t pstates;
+  bool domains = nvml.DeviceGetDynamicPstatesInfo
+                 && nvml.DeviceGetDynamicPstatesInfo (device, &pstates) == NVML_SUCCESS
+                 && pstates.utilization[0].bIsPresent && pstates.utilization[1].bIsPresent
+                 && pstates.utilization[2].bIsPresent;
   nvmlUtilization_t util;
-  if (nvml.DeviceGetUtilizationRates (device, &util) == NVML_SUCCESS)
+  if (domains)
+    {
+      s.load = MIN (100u, pstates.utilization[0].percentage) / 100.0;
+      s.memory_bus = MIN (100u, pstates.utilization[1].percentage) / 100.0;
+    }
+  else if (nvml.DeviceGetUtilizationRates (device, &util) == NVML_SUCCESS)
     {
       s.load = util.gpu / 100.0;
       s.memory_bus = util.memory / 100.0;
     }
 
-  unsigned percentage, period;
-  if (nvml.DeviceGetEncoderUtilization && nvml.DeviceGetEncoderUtilization (device, &percentage, &period) == NVML_SUCCESS)
-    s.encoder = percentage / 100.0;
-  if (nvml.DeviceGetDecoderUtilization && nvml.DeviceGetDecoderUtilization (device, &percentage, &period) == NVML_SUCCESS)
-    s.decoder = percentage / 100.0;
+  if (domains && video_queried && pstates.utilization[2].percentage == 0)
+    {
+      // idle; a GPU without the queries keeps its values hidden
+      if (has_encoder)
+        s.encoder = 0;
+      if (has_decoder)
+        s.decoder = 0;
+    }
+  else
+    {
+      unsigned percentage, period;
+      has_encoder = nvml.DeviceGetEncoderUtilization
+                    && nvml.DeviceGetEncoderUtilization (device, &percentage, &period) == NVML_SUCCESS;
+      if (has_encoder)
+        s.encoder = percentage / 100.0;
+      has_decoder = nvml.DeviceGetDecoderUtilization
+                    && nvml.DeviceGetDecoderUtilization (device, &percentage, &period) == NVML_SUCCESS;
+      if (has_decoder)
+        s.decoder = percentage / 100.0;
+      video_queried = true;
+    }
 
   nvmlMemory_t mem;
   if (nvml.DeviceGetMemoryInfo (device, &mem) == NVML_SUCCESS)
@@ -638,8 +685,8 @@ namespace {
  * load, and per process it gives the Processes tab columns. Only the
  * processes whose descriptors may be read (the user's own) are seen; the
  * desktop's compositor and apps are among them. Which descriptors are DRM
- * clients is found by a full scan of /proc every few seconds (~5 ms with
- * 2500 descriptors); a sample reads only those clients' fdinfo.
+ * clients is found by a scan of /proc (see scan ()); a sample reads one
+ * fdinfo file per client.
  * Encoding and decoding run on the same video engines, shown as one
  * "Video" value; the video enhancement engines (scaling, colour conversion)
  * are a value of their own. The clock, its limit and the throttle reasons
@@ -674,26 +721,84 @@ bool integrated;
 unsigned video_engines = 1;      /* how many there are (a client says) */
 unsigned video_enhance_engines = 1;
 
-std::vector<std::pair<pid_t, std::string> > fdinfo;     /* the clients' fdinfo files */
+/* one open fdinfo file of each client; read again from its start, so
+ * the path is not looked up each time */
+struct Source
+{
+  pid_t pid;
+  int fd;
+  guint64 client_id;
+};
+std::vector<Source> sources;
+std::unordered_set<guint64> source_ids;
+std::unordered_set<pid_t> scanned_pids; /* the processes the last scan saw */
 gint64 scanned = 0;
+gint64 scanned_all = 0;
+Clients current;                 /* the last reading */
+gint64 current_time = 0;
 Clients sample_prev;
 gint64 sample_time = 0;
 Clients process_prev;
 gint64 process_time = 0;
 
-/* Finds the descriptors of all readable processes that are DRM files of
- * this GPU. */
+/* Reads the client's counters from fdinfo file @fd; false if it is not a
+ * client of this GPU (any more). */
+bool
+read_client (int     fd,
+             Client *c)
+{
+  char text[8192];
+  ssize_t n = pread (fd, text, sizeof text - 1, 0);
+
+  if (n <= 0)
+    return false;               // the process or the descriptor is gone
+  text[n] = '\0';
+
+  const char *pdev = strstr (text, "drm-pdev:");
+  if (!pdev || !g_str_has_prefix (pdev + 9 + strspn (pdev + 9, " \t"), address.c_str ()))
+    return false;
+  return drm_fdinfo_parse (text, c);
+}
+
+void
+close_sources ()
+{
+  for (const auto&source : sources)
+    close (source.fd);
+  sources.clear ();
+  source_ids.clear ();
+}
+
+/* Finds the descriptors of readable processes that are DRM files of this
+ * GPU and keeps one fdinfo file per client open: a process often has the
+ * same client under several descriptors. Looking at every descriptor of
+ * every process is most of the GPU's CPU time on the Processes tab, so
+ * only new processes are looked at, and all of them every 30 s (a running
+ * process' first GPU client is seen then). */
 void
 scan ()
 {
-  fdinfo.clear ();
+  gint64 now = g_get_monotonic_time ();
+  bool all = now - scanned_all > 30 * G_TIME_SPAN_SECOND;
+
+  scanned = now;
+  if (all)
+    {
+      close_sources ();
+      scanned_all = now;
+    }
   DIR *proc = opendir ("/proc");
   if (!proc)
     return;
 
+  std::unordered_set<pid_t> pids;
   while (struct dirent *p = readdir (proc))
     {
       if (!g_ascii_isdigit (p->d_name[0]))
+        continue;
+      pid_t pid = atoi (p->d_name);
+      pids.insert (pid);
+      if (!all && scanned_pids.count (pid))
         continue;
       std::string fd_dir = std::string ("/proc/") + p->d_name + "/fd";
       DIR *fds = opendir (fd_dir.c_str ());
@@ -711,48 +816,56 @@ scan ()
           if (strncmp (target, "/dev/dri/", 9) != 0)
             continue;
           std::string info = std::string ("/proc/") + p->d_name + "/fdinfo/" + f->d_name;
-          gchar *text = NULL;
-          if (g_file_get_contents (info.c_str (), &text, NULL, NULL))
-            {
-              const char *pdev = strstr (text, "drm-pdev:");
-              if (pdev && g_str_has_prefix (pdev + 9 + strspn (pdev + 9, " \t"), address.c_str ()))
-                fdinfo.emplace_back (atoi (p->d_name), info);
-              g_free (text);
-            }
+          int fd = open (info.c_str (), O_RDONLY | O_CLOEXEC);
+          if (fd < 0)
+            continue;
+          Client c;
+          if (read_client (fd, &c) && source_ids.insert (c.client_id).second)
+            sources.push_back ({ pid, fd, c.client_id });
+          else
+            close (fd);
         }
       closedir (fds);
     }
   closedir (proc);
-  scanned = g_get_monotonic_time ();
+  scanned_pids = std::move (pids);
 }
 
-/* The current counters of each client of this GPU, by client id (a client
- * shared by several descriptors or processes is counted once). */
-Clients
-read_clients ()
+/* The counters of each client of this GPU, by client id (a client shared
+ * by several processes is counted once), read at current_time; a reading
+ * up to @max_age us old is used again. */
+const Clients&
+read_clients (gint64 max_age)
 {
-  if (g_get_monotonic_time () - scanned > 5 * G_TIME_SPAN_SECOND)
+  gint64 now = g_get_monotonic_time ();
+
+  if (now - scanned > 5 * G_TIME_SPAN_SECOND)
     scan ();
+  else if (current_time && now - current_time <= max_age)
+    return current;
 
-  Clients clients;
-  for (const auto&[pid, path] : fdinfo)
+  current.clear ();
+  for (auto it = sources.begin (); it != sources.end (); )
     {
-      gchar *text = NULL;
-      if (!g_file_get_contents (path.c_str (), &text, NULL, NULL))
-        continue;               // closed since the scan
-
       Client c;
-      c.pid = pid;
-      bool ok = drm_fdinfo_parse (text, &c);
-      g_free (text);
-      if (ok)
+      c.pid = it->pid;
+      // a descriptor number taken again by another client: found by the next scan
+      if (!read_client (it->fd, &c) || c.client_id != it->client_id)
         {
-          video_engines = MAX (video_engines, c.video_engines);
-          video_enhance_engines = MAX (video_enhance_engines, c.video_enhance_engines);
-          clients.emplace (c.client_id, c);
+          close (it->fd);
+          source_ids.erase (it->client_id);
+          // it may have the client under another descriptor: the next scan looks again
+          scanned_pids.erase (it->pid);
+          it = sources.erase (it);
+          continue;
         }
+      video_engines = MAX (video_engines, c.video_engines);
+      video_enhance_engines = MAX (video_enhance_engines, c.video_enhance_engines);
+      current.emplace (c.client_id, c);
+      ++it;
     }
-  return clients;
+  current_time = now;
+  return current;
 }
 
 /* Busy fraction of engine class @e of client @id since @prev, or -1 if it
@@ -770,6 +883,11 @@ busy (const Client&c,
 }
 
 public:
+~IntelGpu () override
+{
+  close_sources ();
+}
+
 IntelGpu (const std::string&pci_path,
           const std::string&address)
   : pci_path (pci_path),
@@ -909,8 +1027,8 @@ GpuSample
 sample (bool details) override
 {
   GpuSample s;
-  gint64 now = g_get_monotonic_time ();
-  Clients clients = read_clients ();
+  const Clients&clients = read_clients (0);
+  gint64 now = current_time;
   double load[N_DRM_ENGINES] = {};
   bool video_enhance = false;
 
@@ -937,7 +1055,7 @@ sample (bool details) override
       if (video_enhance)
         s.video_enhance = MIN (1.0, load[DRM_ENGINE_VIDEO_ENHANCE] / video_enhance_engines);
     }
-  sample_prev = std::move (clients);
+  sample_prev = clients;
   sample_time = now;
 
   if (!details)
@@ -978,8 +1096,10 @@ has_process_stats () const override
 void
 add_process_stats (GpuProcessMap&stats) override
 {
-  gint64 now = g_get_monotonic_time ();
-  Clients clients = read_clients ();
+  // the graphs' last reading, if it is recent: a process' load is averaged
+  // over seconds anyway
+  const Clients&clients = read_clients (G_TIME_SPAN_SECOND);
+  gint64 now = current_time;
   std::unordered_map<pid_t, std::array<double, N_DRM_ENGINES> > loads;
 
   for (const auto&[id, c] : clients)
@@ -1000,7 +1120,7 @@ add_process_stats (GpuProcessMap&stats) override
                                  l[DRM_ENGINE_VIDEO_ENHANCE] / video_enhance_engines));
       stats[pid].load += MIN (1.0, busiest) * 100.0;
     }
-  process_prev = std::move (clients);
+  process_prev = clients;
   process_time = now;
 }
 };
