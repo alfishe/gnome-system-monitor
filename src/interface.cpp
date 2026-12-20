@@ -357,13 +357,13 @@ create_gpu_section (GsmApplication *app,
       add_gpu_value (column, captions[1], 1, _("Asleep"), labels->gpu_asleep);
       add_gpu_value (column, captions[1], 2, _("Power"), labels->gpu_power);
       add_gpu_value (column, captions[1], 3, _("Temperature"), labels->gpu_temperature);
-      add_gpu_value (column, captions[1], 4, _("Throttling"), labels->gpu_throttle);
 
       column = create_gpu_column (GTK_BOX (columns));
       add_gpu_value (column, captions[2], 0, _("Memory Bus"), labels->gpu_memory_bus);
       add_gpu_value (column, captions[2], 1, _("Fan"), labels->gpu_fan);
       // Translators: Intel's video processing engines (scaling, colour conversion)
       add_gpu_value (column, captions[2], 2, _("Video Enhance"), labels->gpu_video_enhance);
+      add_gpu_value (column, captions[2], 3, _("Throttling"), labels->gpu_throttle);
 
       app->gpu_graphs.push_back (graph);
     }
