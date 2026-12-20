@@ -33,6 +33,8 @@ TEST_CASE("drm_fdinfo_parse i915", "[gpu]") {
   CHECK(u.busy[DRM_ENGINE_COPY] == 5);
   CHECK(u.total[DRM_ENGINE_3D] == 0);
   CHECK(u.video_engines == 2);
+  CHECK(u.has_video_enhance);
+  CHECK(u.busy[DRM_ENGINE_VIDEO_ENHANCE] == 0);
   // resident memory of all regions, not the allocated total
   CHECK(u.memory == (4096ULL << 10) + (1ULL << 20));
 }
@@ -46,6 +48,8 @@ TEST_CASE("drm_fdinfo_parse xe", "[gpu]") {
   CHECK(u.total[DRM_ENGINE_3D] == 4000);
   CHECK(u.busy[DRM_ENGINE_VIDEO] == 200);
   CHECK(u.video_engines == 2);
+  // this xe GPU has no video enhancement engines: no value for them
+  CHECK_FALSE(u.has_video_enhance);
   CHECK(u.memory == 2ULL << 20);
 }
 
@@ -66,4 +70,24 @@ TEST_CASE("drm_engine_busy", "[gpu]") {
   a.busy[DRM_ENGINE_VIDEO] = 100; a.total[DRM_ENGINE_VIDEO] = 1000;
   b.busy[DRM_ENGINE_VIDEO] = 400; b.total[DRM_ENGINE_VIDEO] = 2000;
   CHECK_THAT(drm_engine_busy(b, a, DRM_ENGINE_VIDEO, 123), WithinAbs(0.3, 1e-9));
+}
+
+TEST_CASE("drm_fdinfo_parse xe video enhance", "[gpu]") {
+  DrmClientUse u;
+  REQUIRE(drm_fdinfo_parse("drm-client-id:\t3\ndrm-cycles-vecs:\t70\ndrm-total-cycles-vecs:\t100\n"
+                           "drm-engine-capacity-vecs:\t2\n", &u));
+  CHECK(u.has_video_enhance);
+  CHECK(u.busy[DRM_ENGINE_VIDEO_ENHANCE] == 70);
+  CHECK(u.total[DRM_ENGINE_VIDEO_ENHANCE] == 100);
+  CHECK(u.video_enhance_engines == 2);
+}
+
+TEST_CASE("gpu_nvml_throttle", "[gpu]") {
+  // idle is no slowdown
+  CHECK(gpu_nvml_throttle(0x1) == 0);
+  CHECK(gpu_nvml_throttle(0) == 0);
+  CHECK(gpu_nvml_throttle(0x4) == GPU_THROTTLE_POWER);
+  CHECK(gpu_nvml_throttle(0x80) == GPU_THROTTLE_POWER);
+  CHECK(gpu_nvml_throttle(0x40 | 0x1) == GPU_THROTTLE_THERMAL);
+  CHECK(gpu_nvml_throttle(0x4 | 0x20 | 0x8) == (GPU_THROTTLE_POWER | GPU_THROTTLE_THERMAL | GPU_THROTTLE_OTHER));
 }

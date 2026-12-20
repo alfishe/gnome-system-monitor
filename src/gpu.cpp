@@ -93,6 +93,10 @@ enum
 {
   NVML_TEMPERATURE_GPU = 0
 };
+enum
+{
+  NVML_CLOCK_GRAPHICS = 0
+};
 const unsigned long long NVML_VALUE_NOT_AVAILABLE = ~0ULL;
 typedef int (*ProcessListFunc) (nvmlDevice_t,
                                 unsigned *,
@@ -126,6 +130,14 @@ struct Nvml
                             unsigned *);
   int (*DeviceGetFanSpeedRPM) (nvmlDevice_t,
                                nvmlFanSpeedInfo_t *);   // driver 565+
+  int (*DeviceGetClockInfo) (nvmlDevice_t,
+                             int,
+                             unsigned *);
+  int (*DeviceGetMaxClockInfo) (nvmlDevice_t,
+                                int,
+                                unsigned *);
+  int (*DeviceGetClocksEventReasons) (nvmlDevice_t,
+                                      unsigned long long *);
   ProcessListFunc DeviceGetGraphicsRunningProcesses;
   ProcessListFunc DeviceGetComputeRunningProcesses;
   int (*DeviceGetProcessUtilization) (nvmlDevice_t,
@@ -158,6 +170,12 @@ struct Nvml
     DeviceGetFanSpeedRPM = (decltype (DeviceGetFanSpeedRPM))dlsym (lib, "nvmlDeviceGetFanSpeedRPM");
     DeviceGetEncoderUtilization = (decltype (DeviceGetEncoderUtilization))dlsym (lib, "nvmlDeviceGetEncoderUtilization");
     DeviceGetDecoderUtilization = (decltype (DeviceGetDecoderUtilization))dlsym (lib, "nvmlDeviceGetDecoderUtilization");
+    DeviceGetClockInfo = (decltype (DeviceGetClockInfo))dlsym (lib, "nvmlDeviceGetClockInfo");
+    DeviceGetMaxClockInfo = (decltype (DeviceGetMaxClockInfo))dlsym (lib, "nvmlDeviceGetMaxClockInfo");
+    // "throttle reasons" before driver 535, the same call
+    for (const char *sym : { "nvmlDeviceGetCurrentClocksEventReasons", "nvmlDeviceGetCurrentClocksThrottleReasons" })
+      if (!DeviceGetClocksEventReasons)
+        DeviceGetClocksEventReasons = (decltype (DeviceGetClocksEventReasons))dlsym (lib, sym);
     // the v2 and v3 entry points take the same struct
     for (const char *sym : { "nvmlDeviceGetGraphicsRunningProcesses_v3", "nvmlDeviceGetGraphicsRunningProcesses_v2" })
       if (!DeviceGetGraphicsRunningProcesses)
@@ -329,6 +347,16 @@ sample (bool details) override
   if (nvml.DeviceGetFanSpeedRPM && nvml.DeviceGetFanSpeedRPM (device, &fan) == NVML_SUCCESS)
     s.fan_rpm = fan.speed;
 
+  unsigned mhz;
+  if (nvml.DeviceGetClockInfo && nvml.DeviceGetClockInfo (device, NVML_CLOCK_GRAPHICS, &mhz) == NVML_SUCCESS)
+    s.clock_mhz = mhz;
+  if (nvml.DeviceGetMaxClockInfo && nvml.DeviceGetMaxClockInfo (device, NVML_CLOCK_GRAPHICS, &mhz) == NVML_SUCCESS)
+    s.clock_max_mhz = mhz;
+
+  unsigned long long reasons;
+  if (nvml.DeviceGetClocksEventReasons && nvml.DeviceGetClocksEventReasons (device, &reasons) == NVML_SUCCESS)
+    s.throttle = gpu_nvml_throttle (reasons);
+
   return s;
 }
 
@@ -487,6 +515,24 @@ sample (bool details) override
 
 }
 
+int
+gpu_nvml_throttle (unsigned long long reasons)
+{
+  // nvmlClocksEventReason*: GpuIdle 0x1 (no load, not a slowdown),
+  // ApplicationsClocksSetting 0x2, SwPowerCap 0x4, HwSlowdown 0x8,
+  // SyncBoost 0x10, SwThermalSlowdown 0x20, HwThermalSlowdown 0x40,
+  // HwPowerBrakeSlowdown 0x80, DisplayClockSetting 0x100
+  int flags = 0;
+
+  if (reasons & (0x4 | 0x80))
+    flags |= GPU_THROTTLE_POWER;
+  if (reasons & (0x20 | 0x40))
+    flags |= GPU_THROTTLE_THERMAL;
+  if (reasons & (0x2 | 0x8 | 0x10 | 0x100))
+    flags |= GPU_THROTTLE_OTHER;
+  return flags;
+}
+
 /* DRM clients' use, from /proc/<pid>/fdinfo (see gpu.h) */
 
 /* "123 ns", "4096 KiB" or "12" as a number of the base unit */
@@ -517,6 +563,8 @@ engine_of (const char *name)
     return DRM_ENGINE_VIDEO;
   if (!strcmp (name, "copy") || !strcmp (name, "bcs"))
     return DRM_ENGINE_COPY;
+  if (!strcmp (name, "video-enhance") || !strcmp (name, "vecs"))
+    return DRM_ENGINE_VIDEO_ENHANCE;
   return -1;
 }
 
@@ -539,13 +587,24 @@ drm_fdinfo_parse (const char   *text,
         use->client_id = g_ascii_strtoull (value, NULL, 10), has_id = true;
       else if (g_str_has_prefix (key, "drm-engine-capacity-"))
         {
-          if (engine_of (key + 20) == DRM_ENGINE_VIDEO)
-            use->video_engines = MAX (use->video_engines, (unsigned) g_ascii_strtoull (value, NULL, 10));
+          unsigned n = g_ascii_strtoull (value, NULL, 10);
+          switch (engine_of (key + 20))
+            {
+            case DRM_ENGINE_VIDEO:
+              use->video_engines = MAX (use->video_engines, n);
+              break;
+            case DRM_ENGINE_VIDEO_ENHANCE:
+              use->video_enhance_engines = MAX (use->video_enhance_engines, n);
+              break;
+            }
         }
-      else if (g_str_has_prefix (key, "drm-engine-") && (e = engine_of (key + 11)) >= 0)
-        use->busy[e] += parse_value (value);
-      else if (g_str_has_prefix (key, "drm-cycles-") && (e = engine_of (key + 11)) >= 0)
-        use->busy[e] += parse_value (value);
+      else if ((g_str_has_prefix (key, "drm-engine-") || g_str_has_prefix (key, "drm-cycles-"))
+               && (e = engine_of (key + 11)) >= 0)
+        {
+          use->busy[e] += parse_value (value);
+          if (e == DRM_ENGINE_VIDEO_ENHANCE)
+            use->has_video_enhance = true;
+        }
       else if (g_str_has_prefix (key, "drm-total-cycles-") && (e = engine_of (key + 17)) >= 0)
         use->total[e] = MAX (use->total[e], parse_value (value));
       else if (g_str_has_prefix (key, "drm-resident-"))
@@ -582,8 +641,12 @@ namespace {
  * clients is found by a full scan of /proc every few seconds (~5 ms with
  * 2500 descriptors); a sample reads only those clients' fdinfo.
  * Encoding and decoding run on the same video engines, shown as one
- * "Video" value. The clock is in sysfs; an integrated GPU has no memory,
- * temperature or power of its own that a user may read. */
+ * "Video" value; the video enhancement engines (scaling, colour conversion)
+ * are a value of their own. The clock, its limit and the throttle reasons
+ * are in sysfs. An integrated GPU's memory is system memory, the clients'
+ * resident buffers; it has no temperature sensor (the CPU package's is
+ * shown: the GPU is on the same die), and its power is in RAPL, which only
+ * root may read. */
 
 class IntelGpu: public GpuDevice
 {
@@ -598,9 +661,18 @@ typedef std::unordered_map<guint64, Client> Clients;
 std::string pci_path;
 std::string address;
 std::string freq_path;
+std::string freq_max_path;
+std::string freq_requested_path; /* the clock it runs at once awake */
+std::string sleep_path;          /* ms in the sleep state (RC6) */
+guint64 sleep_prev = 0;
+gint64 sleep_time = 0;
+std::string throttle_dir;        /* holds <prefix>status, <prefix>pl1, ... */
+std::string throttle_prefix;
+std::string cpu_temperature_path;
 std::string device_name;
-std::string model;
+bool integrated;
 unsigned video_engines = 1;      /* how many there are (a client says) */
+unsigned video_enhance_engines = 1;
 
 std::vector<std::pair<pid_t, std::string> > fdinfo;     /* the clients' fdinfo files */
 gint64 scanned = 0;
@@ -676,6 +748,7 @@ read_clients ()
       if (ok)
         {
           video_engines = MAX (video_engines, c.video_engines);
+          video_enhance_engines = MAX (video_enhance_engines, c.video_enhance_engines);
           clients.emplace (c.client_id, c);
         }
     }
@@ -708,32 +781,109 @@ IntelGpu (const std::string&pci_path,
     {
       const char *m = strstr (udev, "E:ID_MODEL_FROM_DATABASE=");
       if (m)
-        model = std::string (m + 25, strcspn (m + 25, "\n"));
+        device_name = std::string (m + 25, strcspn (m + 25, "\n"));
       g_free (udev);
     }
-  if (model.empty ())
-    model = _("Intel GPU");
-  device_name = model;
+  if (device_name.empty ())
+    device_name = _("Intel GPU");
 
   std::string drm = pci_path + "/drm";
   if (DIR *dir = opendir (drm.c_str ()))
     {
       while (struct dirent *e = readdir (dir))
         {
-          if (strncmp (e->d_name, "card", 4) != 0)
+          if (strncmp (e->d_name, "card", 4) != 0 || strchr (e->d_name, '-') || !freq_path.empty ())
             continue;
-          for (const char *file : { "/gt/gt0/rps_act_freq_mhz", "/gt_act_freq_mhz" })
+          std::string card = drm + "/" + e->d_name;
+          if (access ((card + "/gt/gt0/rps_act_freq_mhz").c_str (), R_OK) == 0)
             {
-              std::string path = drm + "/" + e->d_name + file;
-              if (freq_path.empty () && access (path.c_str (), R_OK) == 0)
-                freq_path = path;
+              freq_path = card + "/gt/gt0/rps_act_freq_mhz";
+              freq_max_path = card + "/gt/gt0/rps_max_freq_mhz";
+              freq_requested_path = card + "/gt/gt0/rps_cur_freq_mhz";
+              sleep_path = card + "/gt/gt0/rc6_residency_ms";
+              throttle_dir = card + "/gt/gt0/";
+              throttle_prefix = "throttle_reason_";
+            }
+          else if (access ((card + "/gt_act_freq_mhz").c_str (), R_OK) == 0)
+            {
+              freq_path = card + "/gt_act_freq_mhz";
+              freq_max_path = card + "/gt_max_freq_mhz";
+              freq_requested_path = card + "/gt_cur_freq_mhz";
+              sleep_path = card + "/power/rc6_residency_ms";
             }
         }
       closedir (dir);
     }
-  std::string xe_freq = pci_path + "/tile0/gt0/freq0/act_freq";
-  if (freq_path.empty () && access (xe_freq.c_str (), R_OK) == 0)
-    freq_path = xe_freq;
+  std::string xe_freq = pci_path + "/tile0/gt0/freq0/";
+  if (freq_path.empty () && access ((xe_freq + "act_freq").c_str (), R_OK) == 0)
+    {
+      freq_path = xe_freq + "act_freq";
+      freq_max_path = xe_freq + "max_freq";
+      freq_requested_path = xe_freq + "cur_freq";
+      sleep_path = pci_path + "/tile0/gt0/gtidle/idle_residency_ms";
+      throttle_dir = xe_freq + "throttle/";
+      throttle_prefix = "reason_";
+    }
+  if (!throttle_dir.empty () && access ((throttle_dir + throttle_prefix + "status").c_str (), R_OK) != 0)
+    throttle_dir.clear ();
+
+  // on the root bus: part of the CPU (a discrete card sits behind a bridge)
+  integrated = g_str_has_prefix (address.c_str (), "0000:00:");
+  if (integrated)
+    cpu_temperature_path = cpu_package_temperature_path ();
+}
+
+/* coretemp's "Package id 0" input, or "" */
+static std::string
+cpu_package_temperature_path ()
+{
+  std::string found;
+  DIR *dir = opendir ("/sys/class/hwmon");
+
+  if (!dir)
+    return found;
+  while (struct dirent *e = readdir (dir))
+    {
+      std::string hwmon = std::string ("/sys/class/hwmon/") + e->d_name;
+      if (e->d_name[0] == '.' || read_file (hwmon + "/name") != "coretemp")
+        continue;
+      for (int i = 1; i < 8 && found.empty (); i++)
+        {
+          std::string temp = hwmon + "/temp" + std::to_string (i);
+          if (read_file (temp + "_label") == "Package id 0")
+            found = temp + "_input";
+        }
+    }
+  closedir (dir);
+  return found;
+}
+
+/* GPU_THROTTLE_* flags from the reason files, or -1 */
+int
+read_throttle ()
+{
+  guint64 v;
+
+  if (throttle_dir.empty () || !read_u64 (throttle_dir + throttle_prefix + "status", &v))
+    return -1;
+  if (!v)
+    return 0;
+
+  static const struct
+  {
+    const char *reason;
+    int flag;
+  } reasons[] = {
+    { "pl1", GPU_THROTTLE_POWER }, { "pl2", GPU_THROTTLE_POWER }, { "pl4", GPU_THROTTLE_POWER },
+    { "thermal", GPU_THROTTLE_THERMAL }, { "prochot", GPU_THROTTLE_THERMAL },
+    { "ratl", GPU_THROTTLE_THERMAL }, { "vr_thermalert", GPU_THROTTLE_THERMAL },
+    { "vr_tdc", GPU_THROTTLE_CURRENT },
+  };
+  int flags = 0;
+  for (const auto&r : reasons)
+    if (read_u64 (throttle_dir + throttle_prefix + r.reason, &v) && v)
+      flags |= r.flag;
+  return flags ? flags : GPU_THROTTLE_OTHER;
 }
 
 bool
@@ -756,38 +906,63 @@ video_engines_shared () const override
 }
 
 GpuSample
-sample (bool) override
+sample (bool details) override
 {
   GpuSample s;
   gint64 now = g_get_monotonic_time ();
   Clients clients = read_clients ();
   double load[N_DRM_ENGINES] = {};
+  bool video_enhance = false;
 
   for (const auto&[id, c] : clients)
-    for (int e = 0; e < N_DRM_ENGINES; e++)
-      {
-        double b = busy (c, sample_prev, id, e, now - sample_time);
-        if (b > 0)
-          load[e] += b;
-      }
+    {
+      for (int e = 0; e < N_DRM_ENGINES; e++)
+        {
+          double b = busy (c, sample_prev, id, e, now - sample_time);
+          if (b > 0)
+            load[e] += b;
+        }
+      s.vram_used += c.memory;
+      video_enhance |= c.has_video_enhance;
+    }
+  if (integrated)
+    s.memory_shared = true;
   // nothing to compare the first sample with
   if (sample_time)
     {
       s.load = MIN (1.0, load[DRM_ENGINE_3D]);
       s.decoder = MIN (1.0, load[DRM_ENGINE_VIDEO] / video_engines);
+      if (video_enhance)
+        s.video_enhance = MIN (1.0, load[DRM_ENGINE_VIDEO_ENHANCE] / video_enhance_engines);
     }
   sample_prev = std::move (clients);
   sample_time = now;
 
-  // the clock, while the GPU is awake (0 in its sleep state)
-  guint64 mhz;
-  device_name = model;
-  if (!freq_path.empty () && read_u64 (freq_path, &mhz) && mhz)
+  if (!details)
+    return s;
+
+  // the actual clock is 0 in the sleep state (RC6), where a lightly loaded
+  // GPU spends most of its time: then the one it wakes up with
+  guint64 value;
+  if (!freq_path.empty () && read_u64 (freq_path, &value))
+    s.clock_mhz = value;
+  if (s.clock_mhz == 0 && !freq_requested_path.empty () && read_u64 (freq_requested_path, &value))
+    s.clock_mhz = value;
+  if (!sleep_path.empty () && read_u64 (sleep_path, &value))
     {
-      // Translators: GPU name and clock: Mali GPU, 600 MHz
-      gchar *text = g_strdup_printf (_("%s, %u MHz"), model.c_str (), (unsigned) mhz);
-      device_name = text;
-      g_free (text);
+      gint64 now_ms = g_get_monotonic_time () / 1000;
+      if (sleep_time && now_ms > sleep_time && value >= sleep_prev)
+        s.asleep = MIN (1.0, (double) (value - sleep_prev) / (now_ms - sleep_time));
+      sleep_prev = value;
+      sleep_time = now_ms;
+    }
+  if (!freq_max_path.empty () && read_u64 (freq_max_path, &value))
+    s.clock_max_mhz = value;
+  s.throttle = read_throttle ();
+  if (!cpu_temperature_path.empty () && read_u64 (cpu_temperature_path, &value))
+    {
+      s.temperature = value / 1000.0;   // millidegrees
+      s.temperature_is_cpu = true;
     }
   return s;
 }
@@ -818,7 +993,9 @@ add_process_stats (GpuProcessMap&stats) override
     }
   for (auto&[pid, l] : loads)
     {
-      double busiest = MAX (l[DRM_ENGINE_3D], MAX (l[DRM_ENGINE_VIDEO] / video_engines, l[DRM_ENGINE_COPY]));
+      double busiest = MAX (MAX (l[DRM_ENGINE_3D], l[DRM_ENGINE_COPY]),
+                            MAX (l[DRM_ENGINE_VIDEO] / video_engines,
+                                 l[DRM_ENGINE_VIDEO_ENHANCE] / video_enhance_engines));
       stats[pid].load += MIN (1.0, busiest) * 100.0;
     }
   process_prev = std::move (clients);

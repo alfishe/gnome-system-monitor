@@ -256,6 +256,8 @@ add_gpu_value (GtkGrid    *column,
   gtk_widget_set_halign (caption, GTK_ALIGN_START);
   gtk_grid_attach (column, caption, 1, row, 1, 1);
   gtk_widget_set_hexpand (GTK_WIDGET (value), TRUE);
+  // values of different widths in one column start at the same place
+  gtk_label_set_xalign (value, 0);
   gtk_grid_attach (column, GTK_WIDGET (value), 2, row, 1, 1);
   g_object_bind_property (value, "visible", caption, "visible", G_BINDING_SYNC_CREATE);
 
@@ -340,12 +342,17 @@ create_gpu_section (GsmApplication *app,
         }
 
       column = create_gpu_column (GTK_BOX (columns));
-      add_gpu_value (column, 0, _("Power"), labels->gpu_power);
-      add_gpu_value (column, 1, _("Temperature"), labels->gpu_temperature);
-      add_gpu_value (column, 2, _("Memory Bus"), labels->gpu_memory_bus);
+      add_gpu_value (column, 0, _("Clock"), labels->gpu_clock);
+      add_gpu_value (column, 1, _("Power"), labels->gpu_power);
+      add_gpu_value (column, 2, _("Temperature"), labels->gpu_temperature);
+      add_gpu_value (column, 3, _("Throttling"), labels->gpu_throttle);
 
       column = create_gpu_column (GTK_BOX (columns));
-      add_gpu_value (column, 0, _("Fan"), labels->gpu_fan);
+      add_gpu_value (column, 0, _("Memory Bus"), labels->gpu_memory_bus);
+      add_gpu_value (column, 1, _("Fan"), labels->gpu_fan);
+      // Translators: Intel's video processing engines (scaling, colour conversion)
+      add_gpu_value (column, 2, _("Video Enhance"), labels->gpu_video_enhance);
+      add_gpu_value (column, 3, _("Memory"), labels->gpu_shared_memory);
 
       app->gpu_graphs.push_back (graph);
     }

@@ -21,7 +21,9 @@
  *  - amdgpu: plain sysfs attributes.
  *  - i915, xe (Intel): each DRM client's engine time and memory from
  *    /proc/<pid>/fdinfo (of the processes the user may inspect), and the
- *    clock from sysfs.
+ *    clock, sleep state and throttle reasons from sysfs; an integrated
+ *    GPU's temperature is the CPU package's (coretemp), it has no sensor
+ *    of its own.
  *  - panthor (Arm Mali, a platform device): devfreq and thermal sysfs, and
  *    Rockchip's video block load from /proc.
  * A GPU whose PCI device is runtime-suspended (e.g. an idle laptop dGPU)
@@ -42,7 +44,26 @@ struct GpuSample
   double temperature = -1;    /* degrees Celsius, < 0 if unknown */
   int fan_percent = -1;       /* % of full speed, < 0 if unknown */
   int fan_rpm = -1;           /* < 0 if unknown */
+  bool temperature_is_cpu = false;  /* the CPU package's (integrated GPU) */
+  bool memory_shared = false; /* vram_used is system memory (integrated GPU) */
+  double video_enhance = -1;  /* video processing engine (Intel), 0..1 */
+  double clock_mhz = -1;      /* current core clock, 0 asleep, < 0 if unknown */
+  double asleep = -1;         /* time in the sleep state (RC6), 0..1 */
+  double clock_max_mhz = -1;  /* its current upper limit, < 0 if unknown */
+  int throttle = -1;          /* GPU_THROTTLE_* flags, 0 none, < 0 if unknown */
 };
+
+/* Why a GPU runs below the clock it asks for. */
+enum
+{
+  GPU_THROTTLE_POWER = 1 << 0,        /* a power limit */
+  GPU_THROTTLE_THERMAL = 1 << 1,      /* temperature */
+  GPU_THROTTLE_CURRENT = 1 << 2,      /* the voltage regulator's current limit */
+  GPU_THROTTLE_OTHER = 1 << 3,
+};
+
+/* GPU_THROTTLE_* flags of NVML's clock event (throttle) reasons. */
+int    gpu_nvml_throttle (unsigned long long reasons);
 
 /* Per-process GPU use, summed over all GPUs. */
 struct GpuProcessStats
@@ -91,6 +112,7 @@ enum
   DRM_ENGINE_3D,              /* render and compute */
   DRM_ENGINE_VIDEO,           /* video encode and decode */
   DRM_ENGINE_COPY,
+  DRM_ENGINE_VIDEO_ENHANCE,   /* video processing: scaling, colour conversion */
   N_DRM_ENGINES
 };
 
@@ -101,6 +123,8 @@ struct DrmClientUse
   guint64 total[N_DRM_ENGINES] = {};  /* xe: the GPU clock's cycles then */
   guint64 memory = 0;                 /* bytes resident */
   unsigned video_engines = 1;         /* video engines the client may use */
+  unsigned video_enhance_engines = 1;
+  bool has_video_enhance = false;     /* the GPU has such engines */
 };
 
 /* Adds an fdinfo entry's counters to @use; false if it is no DRM client. */

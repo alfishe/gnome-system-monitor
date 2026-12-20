@@ -1,3 +1,12 @@
+gnome-system-monitor (49.1-2+perf3) resolute; urgency=medium
+
+  * GPU: clock with its limit and the time asleep, throttle reasons (Intel
+    and NVIDIA); for Intel also the video enhancement engines, the memory of
+    the clients' buffers and, on an integrated GPU, the CPU package
+    temperature.
+
+ -- Local Build <root@localhost>  Sat, 19 Dec 2026 23:30:00 +0000
+
 gnome-system-monitor (49.1-2+perf2) resolute; urgency=medium
 
   * Graphs: cached layers are textures for the GL and Vulkan renderers, and

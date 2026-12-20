@@ -89,10 +89,18 @@ The numbers given for single changes below were measured on 46.0 (Ubuntu
   `/proc/mpp_service/load_interval` (e.g. a tmpfiles.d rule). No video memory
   (the GPU uses the system's) and no per-process columns.
 - **Intel** (`i915` and `xe`) via the DRM fdinfo files in `/proc/<pid>/fdinfo`
-  (no root): render/compute and video engine load, clock from sysfs, and the
-  per-process columns. Only processes of the same user are counted (the kernel
-  hides other users' fdinfo). Intel and NVIDIA GPUs in one machine (hybrid
-  laptops) are shown side by side.
+  (no root): render/compute, video and video enhancement engine load, the
+  memory the clients' buffers take (system memory on an integrated GPU), and
+  the per-process columns. Only processes of the same user are counted (the
+  kernel hides other users' fdinfo). From sysfs: the clock (the one the GPU
+  wakes up with while it sleeps), its limit, the share of time asleep (RC6) and
+  the throttle reasons. An integrated GPU has no temperature sensor: the CPU
+  package's (`coretemp`) is shown, marked as such. Its power is in RAPL, which
+  only root may read, so it is not shown. Encoding and decoding share the video
+  engines and no counter tells them apart: one "Video" value. Intel and NVIDIA
+  GPUs in one machine (hybrid laptops) are shown side by side.
+- **Clock and throttling** for NVIDIA too (NVML): the graphics clock, its
+  maximum and the clock event reasons (power, thermal, other).
 - **Driver per NVIDIA generation:** RTX 50 (Blackwell) works only with NVIDIA's
   open kernel modules (`nvidia-driver-580-open`); Maxwell cards such as the GTX
   980 Ti only with the proprietary ones (`nvidia-driver-580`). System Monitor
@@ -136,7 +144,7 @@ There is no prebuilt package for 26.04 yet.
 
 The `packaging/debian/` directory is Ubuntu's packaging for `49.1-2` with the
 build switched to LTO + profile-guided optimization. It produces
-`gnome-system-monitor_49.1-2+perf2_amd64.deb`, which has a higher version than
+`gnome-system-monitor_49.1-2+perf3_amd64.deb`, which has a higher version than
 the stock package, so it upgrades it in place.
 
 1. Install the build tools and dependencies:
@@ -169,12 +177,12 @@ the stock package, so it upgrades it in place.
    replace it with Ubuntu's build:
 
    ```sh
-   sudo apt install ../gnome-system-monitor_49.1-2+perf2_amd64.deb
+   sudo apt install ../gnome-system-monitor_49.1-2+perf3_amd64.deb
    sudo apt-mark hold gnome-system-monitor
    ```
 
    Check: `apt-mark showhold` lists `gnome-system-monitor`, and
-   `dpkg -l gnome-system-monitor` shows `hi` and version `49.1-2+perf2`.
+   `dpkg -l gnome-system-monitor` shows `hi` and version `49.1-2+perf3`.
    Restart System Monitor if it was running.
 
 **Updating** to a newer build of this branch: unhold, install, hold again
@@ -184,7 +192,7 @@ the stock package, so it upgrades it in place.
 git pull && rm -rf debian && cp -r packaging/debian debian
 dpkg-buildpackage -us -uc -b
 sudo apt-mark unhold gnome-system-monitor
-sudo apt install ../gnome-system-monitor_49.1-2+perf2_amd64.deb
+sudo apt install ../gnome-system-monitor_49.1-2+perf3_amd64.deb
 sudo apt-mark hold gnome-system-monitor
 ```
 
