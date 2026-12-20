@@ -96,10 +96,28 @@ The numbers given for single changes below were measured on 46.0 (Ubuntu
   kernel hides other users' fdinfo). From sysfs: the clock (the one the GPU
   wakes up with while it sleeps), its limit, the share of time asleep (RC6) and
   the throttle reasons. An integrated GPU has no temperature sensor: the CPU
-  package's (`coretemp`) is shown, marked as such. Its power is in RAPL, which
-  only root may read, so it is not shown. Encoding and decoding share the video
+  package's (`coretemp`) is shown, marked as such. Its power is not shown (see
+  below: root only). Encoding and decoding share the video
   engines and no counter tells them apart: one "Video" value. Intel and NVIDIA
   GPUs in one machine (hybrid laptops) are shown side by side.
+- **Not shown: data only root can read.** The kernel has more on Intel, all
+  readable by root; showing it would take a privileged helper (a small
+  service handing the values to System Monitor), which is not written:
+  - power of the GPU, the CPU package, the CPU cores and the platform: RAPL
+    energy counters (`/sys/class/powercap/intel-rapl:*/energy_uj`, or
+    `perf stat -e power/energy-gpu/,power/energy-pkg/`); on current kernels
+    the files are root only;
+  - busy time of each engine instance (e.g. the two video engines `vcs0` and
+    `vcs1` apart), RC6, the actual and requested clock and interrupts for the
+    whole GPU, not per process: the i915 PMU (`perf stat -e
+    i915/vcs0-busy/,...`), which needs `perf_event_paranoid` 0 or root;
+  - memory controller traffic (read and write, GB/s): the uncore IMC
+    counters (`uncore_imc_free_running_*/data_read/`), CPU and GPU together:
+    the GPU's share is not counted apart.
+
+  Not available at all, root or not: encode apart from decode (the video
+  engines do both), a GPU temperature on an integrated GPU, and a PCIe link
+  for it (it sits on the CPU's own bus).
 - **Clock and throttling** for NVIDIA too (NVML): the graphics clock, its
   maximum and the clock event reasons (power, thermal, other).
 - **Driver per NVIDIA generation:** RTX 50 (Blackwell) works only with NVIDIA's
