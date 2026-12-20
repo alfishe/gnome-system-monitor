@@ -124,6 +124,16 @@ CPU of the app with the same settings, stock 46.0 vs this branch:
   980 Ti only with the proprietary ones (`nvidia-driver-580`). System Monitor
   works with either. With the wrong one the GPU is hidden; `dmesg | grep NVRM`
   tells why.
+- **Cheap sampling.** Each NVML utilization query costs 0.65–1.2 ms of CPU
+  time in the driver. The GPU's, the memory bus' and the video engines' load
+  come from one dynamic P-states query; the encoder and the decoder are asked
+  apart only while the video engines are busy (2.6 → 0.65 ms per second
+  while idle). Intel: one fdinfo file per client is kept open and read again
+  (a process often has a client under several descriptors: 33 files for 8
+  clients on the test laptop); the Processes tab uses the graphs' reading of
+  the last second; the descriptors of new processes are looked at every 5 s,
+  those of all processes every 30 s (a running process' first GPU client
+  shows up within 30 s).
 - **Zero overhead without a GPU:** no section, no columns, NVML never loaded.
   The per-process query runs only while a GPU column is visible. While the
   Resources tab is hidden only the graphed values are read (no power,
@@ -173,7 +183,7 @@ sudo apt-mark hold gnome-system-monitor
 
 The `packaging/debian/` directory is Ubuntu's packaging for
 `46.0-1build1` with the build switched to LTO + profile-guided optimization.
-It produces `gnome-system-monitor_46.0-1build1+perf13_amd64.deb`, which has a
+It produces `gnome-system-monitor_46.0-1build1+perf14_amd64.deb`, which has a
 higher version than the stock package, so it upgrades it in place.
 
 1. Install the build tools and dependencies:
@@ -206,12 +216,12 @@ higher version than the stock package, so it upgrades it in place.
    replace it with Ubuntu's build:
 
    ```sh
-   sudo apt install ../gnome-system-monitor_46.0-1build1+perf13_amd64.deb
+   sudo apt install ../gnome-system-monitor_46.0-1build1+perf14_amd64.deb
    sudo apt-mark hold gnome-system-monitor
    ```
 
    Check: `apt-mark showhold` lists `gnome-system-monitor`, and
-   `dpkg -l gnome-system-monitor` shows `hi` and version `46.0-1build1+perf13`.
+   `dpkg -l gnome-system-monitor` shows `hi` and version `46.0-1build1+perf14`.
    Restart System Monitor if it was running.
 
 **Updating** to a newer build of this branch: unhold, install, hold again
@@ -221,7 +231,7 @@ higher version than the stock package, so it upgrades it in place.
 git pull && rm -rf debian && cp -r packaging/debian debian
 dpkg-buildpackage -us -uc -b
 sudo apt-mark unhold gnome-system-monitor
-sudo apt install ../gnome-system-monitor_46.0-1build1+perf13_amd64.deb
+sudo apt install ../gnome-system-monitor_46.0-1build1+perf14_amd64.deb
 sudo apt-mark hold gnome-system-monitor
 ```
 

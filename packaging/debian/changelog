@@ -1,3 +1,13 @@
+gnome-system-monitor (46.0-1build1+perf14) noble; urgency=medium
+
+  * GPU sampling cheaper: one NVML dynamic P-states query for the GPU, memory
+    bus and video load (encoder and decoder only while video is busy); Intel
+    keeps one fdinfo file per client open, the Processes tab reuses the
+    graphs' reading, and only new processes are scanned every 5 s (all every
+    30 s).
+
+ -- Local Build <root@localhost>  Sun, 20 Dec 2026 16:00:00 +0000
+
 gnome-system-monitor (46.0-1build1+perf13) noble; urgency=medium
 
   * GPU details: throttling moved to the third column.
