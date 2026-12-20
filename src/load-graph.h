@@ -57,6 +57,10 @@ struct LoadGraphLabels
   GtkLabel *gpu_temperature;
   GtkLabel *gpu_memory_bus;
   GtkLabel *gpu_fan;
+  GtkLabel *gpu_clock;
+  GtkLabel *gpu_throttle;
+  GtkLabel *gpu_video_enhance;
+  GtkLabel *gpu_shared_memory;
 };
 
 struct LoadGraph

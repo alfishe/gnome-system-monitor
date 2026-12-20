@@ -1042,6 +1042,7 @@ get_gpu (LoadGraph *graph)
   set_gpu_value (labels.gpu_encoder, format_gpu_usage (s.encoder));
   set_gpu_value (labels.gpu_decoder, format_gpu_usage (s.decoder));
   set_gpu_value (labels.gpu_memory_bus, format_gpu_usage (s.memory_bus));
+  set_gpu_value (labels.gpu_video_enhance, format_gpu_usage (s.video_enhance));
 
   gchar *text = NULL;
   if (s.vram_total)
@@ -1053,7 +1054,18 @@ get_gpu (LoadGraph *graph)
       g_free (used);
       g_free (total);
     }
-  set_gpu_value (labels.gpu_vram, text);
+  // system memory (an integrated GPU's) has no total of its own: no graph
+  set_gpu_value (labels.gpu_vram, s.memory_shared ? NULL : text);
+  if (s.memory_shared)
+    {
+      gchar *used = procman::format_size (s.vram_used);
+      // Translators: memory an integrated GPU's buffers take: 186.2 MB of system memory
+      set_gpu_value (labels.gpu_shared_memory, g_strdup_printf (_("%s of system memory"), used));
+      g_free (used);
+      g_free (text);
+    }
+  else
+    set_gpu_value (labels.gpu_shared_memory, NULL);
 
   text = NULL;
   if (s.power >= 0)
@@ -1062,7 +1074,10 @@ get_gpu (LoadGraph *graph)
   set_gpu_value (labels.gpu_power, text);
 
   text = NULL;
-  if (s.temperature >= 0)
+  if (s.temperature >= 0 && s.temperature_is_cpu)
+    // Translators: an integrated GPU's temperature, the CPU package's: 71 °C (CPU package)
+    text = g_strdup_printf (_("%.0f °C (CPU package)"), s.temperature);
+  else if (s.temperature >= 0)
     // Translators: GPU temperature: 71 °C
     text = g_strdup_printf (_("%.0f °C"), s.temperature);
   set_gpu_value (labels.gpu_temperature, text);
@@ -1078,6 +1093,57 @@ get_gpu (LoadGraph *graph)
     // Translators: GPU fan speed: 1500 RPM
     text = g_strdup_printf (_("%d RPM"), s.fan_rpm);
   set_gpu_value (labels.gpu_fan, text);
+
+  text = NULL;
+  if (s.clock_mhz == 0)
+    // Translators: GPU clock while the GPU is in its sleep state
+    text = g_strdup (_("Asleep"));
+  else if (s.clock_mhz > 0)
+    {
+      if (s.clock_max_mhz > 0)
+        // Translators: GPU clock and its limit: 1200 of 1450 MHz
+        text = g_strdup_printf (_("%.0f of %.0f MHz"), s.clock_mhz, s.clock_max_mhz);
+      else
+        // Translators: GPU clock: 1200 MHz
+        text = g_strdup_printf (_("%.0f MHz"), s.clock_mhz);
+      if (s.asleep >= 0)
+        {
+          gchar *clock = text;
+          // Translators: GPU clock and the time the GPU slept: 1200 of 1450 MHz, asleep 93%
+          text = g_strdup_printf (_("%s, asleep %.0f%%"), clock, s.asleep * 100.0);
+          g_free (clock);
+        }
+    }
+  set_gpu_value (labels.gpu_clock, text);
+
+  text = NULL;
+  if (s.throttle == 0)
+    // Translators: GPU throttling: none
+    text = g_strdup (_("None"));
+  else if (s.throttle > 0)
+    {
+      GString *reasons = g_string_new (NULL);
+      const struct
+      {
+        int flag;
+        const char *text;
+      } names[] = {
+        { GPU_THROTTLE_POWER, _("power limit") },
+        { GPU_THROTTLE_THERMAL, _("temperature") },
+        { GPU_THROTTLE_CURRENT, _("current limit") },
+        { GPU_THROTTLE_OTHER, _("other") },
+      };
+      for (const auto&n : names)
+        if (s.throttle & n.flag)
+          {
+            if (reasons->len)
+              // Translators: separator of GPU throttle reasons: power limit, temperature
+              g_string_append (reasons, _(", "));
+            g_string_append (reasons, n.text);
+          }
+      text = g_string_free (reasons, FALSE);
+    }
+  set_gpu_value (labels.gpu_throttle, text);
 }
 
 int
@@ -1210,6 +1276,10 @@ LoadGraph::LoadGraph(guint type,
         labels.gpu_temperature = init_tnum_label (6, GTK_ALIGN_START);
         labels.gpu_memory_bus = init_tnum_label (8, GTK_ALIGN_START);
         labels.gpu_fan = init_tnum_label (16, GTK_ALIGN_START);
+        labels.gpu_clock = init_tnum_label (16, GTK_ALIGN_START);
+        labels.gpu_throttle = init_tnum_label (16, GTK_ALIGN_START);
+        labels.gpu_video_enhance = init_tnum_label (8, GTK_ALIGN_START);
+        labels.gpu_shared_memory = init_tnum_label (18, GTK_ALIGN_START);
         break;
     }
 
