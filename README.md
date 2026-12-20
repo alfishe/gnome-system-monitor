@@ -155,7 +155,7 @@ sudo apt-mark hold gnome-system-monitor
 
 The `packaging/debian/` directory is Ubuntu's packaging for
 `46.0-1build1` with the build switched to LTO + profile-guided optimization.
-It produces `gnome-system-monitor_46.0-1build1+perf12_amd64.deb`, which has a
+It produces `gnome-system-monitor_46.0-1build1+perf13_amd64.deb`, which has a
 higher version than the stock package, so it upgrades it in place.
 
 1. Install the build tools and dependencies:
@@ -188,12 +188,12 @@ higher version than the stock package, so it upgrades it in place.
    replace it with Ubuntu's build:
 
    ```sh
-   sudo apt install ../gnome-system-monitor_46.0-1build1+perf12_amd64.deb
+   sudo apt install ../gnome-system-monitor_46.0-1build1+perf13_amd64.deb
    sudo apt-mark hold gnome-system-monitor
    ```
 
    Check: `apt-mark showhold` lists `gnome-system-monitor`, and
-   `dpkg -l gnome-system-monitor` shows `hi` and version `46.0-1build1+perf12`.
+   `dpkg -l gnome-system-monitor` shows `hi` and version `46.0-1build1+perf13`.
    Restart System Monitor if it was running.
 
 **Updating** to a newer build of this branch: unhold, install, hold again
@@ -203,7 +203,7 @@ higher version than the stock package, so it upgrades it in place.
 git pull && rm -rf debian && cp -r packaging/debian debian
 dpkg-buildpackage -us -uc -b
 sudo apt-mark unhold gnome-system-monitor
-sudo apt install ../gnome-system-monitor_46.0-1build1+perf12_amd64.deb
+sudo apt install ../gnome-system-monitor_46.0-1build1+perf13_amd64.deb
 sudo apt-mark hold gnome-system-monitor
 ```
 

@@ -1,3 +1,9 @@
+gnome-system-monitor (46.0-1build1+perf13) noble; urgency=medium
+
+  * GPU details: throttling moved to the third column.
+
+ -- Local Build <root@localhost>  Sun, 20 Dec 2026 13:00:00 +0000
+
 gnome-system-monitor (46.0-1build1+perf12) noble; urgency=medium
 
   * GPU details: shorter values lined up across all GPUs, the time asleep
