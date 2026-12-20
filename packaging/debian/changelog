@@ -1,3 +1,11 @@
+gnome-system-monitor (46.0-1build1+perf10) noble; urgency=medium
+
+  * Graphs: cached layers are textures for the GL and Vulkan renderers, and
+    the cairo renderer is chosen only where OpenGL is software rendered.
+  * GPU: power, temperature and fans are read only while shown.
+
+ -- Local Build <root@localhost>  Sat, 19 Dec 2026 20:00:00 +0000
+
 gnome-system-monitor (46.0-1build1+perf9) noble; urgency=medium
 
   * GPU: Intel (i915 and xe) via DRM fdinfo: render and video engine load,

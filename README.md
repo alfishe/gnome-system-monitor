@@ -40,8 +40,15 @@ CPU of the app with the same settings, stock 46.0 vs this branch:
   frame clock cycles 100 → 31 per second.
 - **One shared sampling clock.** All graphs sample together and scroll in
   lockstep: 31 → 20 window repaints/s, 13.2 → 11.3 % CPU.
-- **Cairo GSK renderer by default** (an explicit `GSK_RENDERER` still wins):
-  same cost as GL on a GPU, far cheaper under software GL.
+- **Cached layers are textures for the GPU renderers.** GL and Vulkan upload
+  a texture once and only composite it afterwards, but rasterize and upload a
+  cairo node again on every frame. The cairo renderer still gets cairo nodes,
+  which it paints directly.
+- **Cairo renderer only under software GL** (llvmpipe: remote and headless
+  sessions, VMs), where it is several times cheaper than the GL renderer on
+  llvmpipe. With a GPU, GTK chooses. An explicit `GSK_RENDERER` still wins.
+  (Measured on the 49.1 port, `ubuntu-26.04` branch: with Vulkan the
+  Resources tab went from 20–22 % to 5.5–7.5 % CPU.)
 - **Hidden graphs don't touch their labels.** ~95 labels were rewritten every
   second while another tab was shown, each forcing a layout cycle.
 - **Disk I/O read directly from `/proc/diskstats`.** `glibtop_get_disk()` ran a
@@ -91,7 +98,9 @@ CPU of the app with the same settings, stock 46.0 vs this branch:
   works with either. With the wrong one the GPU is hidden; `dmesg | grep NVRM`
   tells why.
 - **Zero overhead without a GPU:** no section, no columns, NVML never loaded.
-  The per-process query runs only while a GPU column is visible. A
+  The per-process query runs only while a GPU column is visible. While the
+  Resources tab is hidden only the graphed values are read (no power,
+  temperature or fan queries). A
   runtime-suspended GPU (idle laptop dGPU) shows "Suspended" and isn't woken up.
 
 ## Memory leak fixes
@@ -137,7 +146,7 @@ sudo apt-mark hold gnome-system-monitor
 
 The `packaging/debian/` directory is Ubuntu's packaging for
 `46.0-1build1` with the build switched to LTO + profile-guided optimization.
-It produces `gnome-system-monitor_46.0-1build1+perf7_amd64.deb`, which has a
+It produces `gnome-system-monitor_46.0-1build1+perf10_amd64.deb`, which has a
 higher version than the stock package, so it upgrades it in place.
 
 1. Install the build tools and dependencies:
@@ -170,12 +179,12 @@ higher version than the stock package, so it upgrades it in place.
    replace it with Ubuntu's build:
 
    ```sh
-   sudo apt install ../gnome-system-monitor_46.0-1build1+perf7_amd64.deb
+   sudo apt install ../gnome-system-monitor_46.0-1build1+perf10_amd64.deb
    sudo apt-mark hold gnome-system-monitor
    ```
 
    Check: `apt-mark showhold` lists `gnome-system-monitor`, and
-   `dpkg -l gnome-system-monitor` shows `hi` and version `46.0-1build1+perf7`.
+   `dpkg -l gnome-system-monitor` shows `hi` and version `46.0-1build1+perf10`.
    Restart System Monitor if it was running.
 
 **Updating** to a newer build of this branch: unhold, install, hold again
@@ -185,7 +194,7 @@ higher version than the stock package, so it upgrades it in place.
 git pull && rm -rf debian && cp -r packaging/debian debian
 dpkg-buildpackage -us -uc -b
 sudo apt-mark unhold gnome-system-monitor
-sudo apt install ../gnome-system-monitor_46.0-1build1+perf7_amd64.deb
+sudo apt install ../gnome-system-monitor_46.0-1build1+perf10_amd64.deb
 sudo apt-mark hold gnome-system-monitor
 ```
 

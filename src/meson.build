@@ -98,6 +98,7 @@ executable(meson.project_name(),
   system_monitor_sources,
   include_directories: rootInclude,
   dependencies: [
+    epoxy,
     glibmm,
     giomm,
     gmodule,
