@@ -244,15 +244,20 @@ create_gpu_column (GtkBox *box)
   return column;
 }
 
+/* @captions: the captions of this column in every GPU's block, so that
+ * all blocks' values start at the same place */
 static void
-add_gpu_value (GtkGrid    *column,
-               int         row,
-               const char *caption_text,
-               GtkLabel   *value,
-               GtkWidget  *color_picker = NULL)
+add_gpu_value (GtkGrid      *column,
+               GtkSizeGroup *captions,
+               int           row,
+               const char   *caption_text,
+               GtkLabel     *value,
+               GtkWidget    *color_picker = NULL)
 {
   GtkWidget *caption = gtk_label_new (caption_text);
 
+  gtk_size_group_add_widget (captions, caption);
+  gtk_label_set_xalign (GTK_LABEL (caption), 0);
   gtk_widget_set_halign (caption, GTK_ALIGN_START);
   gtk_grid_attach (column, caption, 1, row, 1, 1);
   gtk_widget_set_hexpand (GTK_WIDGET (value), TRUE);
@@ -297,6 +302,11 @@ create_gpu_section (GsmApplication *app,
   gtk_widget_set_margin_top (graph_box, 6);
   gtk_expander_set_child (GTK_EXPANDER (expander), graph_box);
 
+  // the widgets keep their size group alive
+  GtkSizeGroup *captions[3];
+  for (auto&group : captions)
+    group = gtk_size_group_new (GTK_SIZE_GROUP_HORIZONTAL);
+
   for (guint i = 0; i < gpu_devices ().size (); i++)
     {
       LoadGraph *graph = new LoadGraph (LOAD_GRAPH_GPU, i);
@@ -338,24 +348,27 @@ create_gpu_section (GsmApplication *app,
           gsm_color_button_set_title (color_picker, title_text);
           g_free (title_text);
           graph->gpu_color_pickers[s] = color_picker;
-          add_gpu_value (column, s, series[s].caption, series[s].value, GTK_WIDGET (color_picker));
+          add_gpu_value (column, captions[0], s, series[s].caption, series[s].value, GTK_WIDGET (color_picker));
         }
 
       column = create_gpu_column (GTK_BOX (columns));
-      add_gpu_value (column, 0, _("Clock"), labels->gpu_clock);
-      add_gpu_value (column, 1, _("Power"), labels->gpu_power);
-      add_gpu_value (column, 2, _("Temperature"), labels->gpu_temperature);
-      add_gpu_value (column, 3, _("Throttling"), labels->gpu_throttle);
+      add_gpu_value (column, captions[1], 0, _("Clock"), labels->gpu_clock);
+      // Translators: share of time a GPU spent in its sleep state
+      add_gpu_value (column, captions[1], 1, _("Asleep"), labels->gpu_asleep);
+      add_gpu_value (column, captions[1], 2, _("Power"), labels->gpu_power);
+      add_gpu_value (column, captions[1], 3, _("Temperature"), labels->gpu_temperature);
+      add_gpu_value (column, captions[1], 4, _("Throttling"), labels->gpu_throttle);
 
       column = create_gpu_column (GTK_BOX (columns));
-      add_gpu_value (column, 0, _("Memory Bus"), labels->gpu_memory_bus);
-      add_gpu_value (column, 1, _("Fan"), labels->gpu_fan);
+      add_gpu_value (column, captions[2], 0, _("Memory Bus"), labels->gpu_memory_bus);
+      add_gpu_value (column, captions[2], 1, _("Fan"), labels->gpu_fan);
       // Translators: Intel's video processing engines (scaling, colour conversion)
-      add_gpu_value (column, 2, _("Video Enhance"), labels->gpu_video_enhance);
-      add_gpu_value (column, 3, _("Memory"), labels->gpu_shared_memory);
+      add_gpu_value (column, captions[2], 2, _("Video Enhance"), labels->gpu_video_enhance);
 
       app->gpu_graphs.push_back (graph);
     }
+  for (auto group : captions)
+    g_object_unref (group);
 
   gtk_box_append (GTK_BOX (gtk_widget_get_parent (disk_expander)), expander);
 }

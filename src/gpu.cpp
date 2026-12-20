@@ -643,8 +643,8 @@ namespace {
  * Encoding and decoding run on the same video engines, shown as one
  * "Video" value; the video enhancement engines (scaling, colour conversion)
  * are a value of their own. The clock, its limit and the throttle reasons
- * are in sysfs. An integrated GPU's memory is system memory, the clients'
- * resident buffers; it has no temperature sensor (the CPU package's is
+ * are in sysfs. An integrated GPU's memory is the clients' resident buffers,
+ * out of all of system memory; it has no temperature sensor (the CPU package's is
  * shown: the GPU is on the same die), and its power is in RAPL, which only
  * root may read. */
 
@@ -925,8 +925,10 @@ sample (bool details) override
       s.vram_used += c.memory;
       video_enhance |= c.has_video_enhance;
     }
+  // an integrated GPU's buffers are system memory, allocated as needed:
+  // they may take all of it
   if (integrated)
-    s.memory_shared = true;
+    s.vram_total = (guint64) sysconf (_SC_PHYS_PAGES) * sysconf (_SC_PAGE_SIZE);
   // nothing to compare the first sample with
   if (sample_time)
     {
