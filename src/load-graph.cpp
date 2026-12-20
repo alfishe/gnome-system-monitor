@@ -1054,18 +1054,7 @@ get_gpu (LoadGraph *graph)
       g_free (used);
       g_free (total);
     }
-  // system memory (an integrated GPU's) has no total of its own: no graph
-  set_gpu_value (labels.gpu_vram, s.memory_shared ? NULL : text);
-  if (s.memory_shared)
-    {
-      gchar *used = procman::format_size (s.vram_used);
-      // Translators: memory an integrated GPU's buffers take: 186.2 MB of system memory
-      set_gpu_value (labels.gpu_shared_memory, g_strdup_printf (_("%s of system memory"), used));
-      g_free (used);
-      g_free (text);
-    }
-  else
-    set_gpu_value (labels.gpu_shared_memory, NULL);
+  set_gpu_value (labels.gpu_vram, text);
 
   text = NULL;
   if (s.power >= 0)
@@ -1075,8 +1064,8 @@ get_gpu (LoadGraph *graph)
 
   text = NULL;
   if (s.temperature >= 0 && s.temperature_is_cpu)
-    // Translators: an integrated GPU's temperature, the CPU package's: 71 °C (CPU package)
-    text = g_strdup_printf (_("%.0f °C (CPU package)"), s.temperature);
+    // Translators: an integrated GPU's temperature, the CPU package's: 71 °C (CPU)
+    text = g_strdup_printf (_("%.0f °C (CPU)"), s.temperature);
   else if (s.temperature >= 0)
     // Translators: GPU temperature: 71 °C
     text = g_strdup_printf (_("%.0f °C"), s.temperature);
@@ -1098,23 +1087,15 @@ get_gpu (LoadGraph *graph)
   if (s.clock_mhz == 0)
     // Translators: GPU clock while the GPU is in its sleep state
     text = g_strdup (_("Asleep"));
+  else if (s.clock_mhz > 0 && s.clock_max_mhz > 0)
+    // Translators: GPU clock and its limit: 1200 / 1450 MHz
+    text = g_strdup_printf (_("%.0f / %.0f MHz"), s.clock_mhz, s.clock_max_mhz);
   else if (s.clock_mhz > 0)
-    {
-      if (s.clock_max_mhz > 0)
-        // Translators: GPU clock and its limit: 1200 of 1450 MHz
-        text = g_strdup_printf (_("%.0f of %.0f MHz"), s.clock_mhz, s.clock_max_mhz);
-      else
-        // Translators: GPU clock: 1200 MHz
-        text = g_strdup_printf (_("%.0f MHz"), s.clock_mhz);
-      if (s.asleep >= 0)
-        {
-          gchar *clock = text;
-          // Translators: GPU clock and the time the GPU slept: 1200 of 1450 MHz, asleep 93%
-          text = g_strdup_printf (_("%s, asleep %.0f%%"), clock, s.asleep * 100.0);
-          g_free (clock);
-        }
-    }
+    // Translators: GPU clock: 1200 MHz
+    text = g_strdup_printf (_("%.0f MHz"), s.clock_mhz);
   set_gpu_value (labels.gpu_clock, text);
+  // the share of time in the sleep state (RC6)
+  set_gpu_value (labels.gpu_asleep, format_gpu_usage (s.asleep));
 
   text = NULL;
   if (s.throttle == 0)
@@ -1276,10 +1257,10 @@ LoadGraph::LoadGraph(guint type,
         labels.gpu_temperature = init_tnum_label (6, GTK_ALIGN_START);
         labels.gpu_memory_bus = init_tnum_label (8, GTK_ALIGN_START);
         labels.gpu_fan = init_tnum_label (16, GTK_ALIGN_START);
-        labels.gpu_clock = init_tnum_label (16, GTK_ALIGN_START);
-        labels.gpu_throttle = init_tnum_label (16, GTK_ALIGN_START);
+        labels.gpu_clock = init_tnum_label (12, GTK_ALIGN_START);
+        labels.gpu_asleep = init_tnum_label (6, GTK_ALIGN_START);
+        labels.gpu_throttle = init_tnum_label (8, GTK_ALIGN_START);
         labels.gpu_video_enhance = init_tnum_label (8, GTK_ALIGN_START);
-        labels.gpu_shared_memory = init_tnum_label (18, GTK_ALIGN_START);
         break;
     }
 

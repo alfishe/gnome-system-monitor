@@ -45,7 +45,6 @@ struct GpuSample
   int fan_percent = -1;       /* % of full speed, < 0 if unknown */
   int fan_rpm = -1;           /* < 0 if unknown */
   bool temperature_is_cpu = false;  /* the CPU package's (integrated GPU) */
-  bool memory_shared = false; /* vram_used is system memory (integrated GPU) */
   double video_enhance = -1;  /* video processing engine (Intel), 0..1 */
   double clock_mhz = -1;      /* current core clock, 0 asleep, < 0 if unknown */
   double asleep = -1;         /* time in the sleep state (RC6), 0..1 */

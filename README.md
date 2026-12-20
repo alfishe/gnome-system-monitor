@@ -89,7 +89,8 @@ CPU of the app with the same settings, stock 46.0 vs this branch:
   (the GPU uses the system's) and no per-process columns.
 - **Intel** (`i915` and `xe`) via the DRM fdinfo files in `/proc/<pid>/fdinfo`
   (no root): render/compute, video and video enhancement engine load, the
-  memory the clients' buffers take (system memory on an integrated GPU), and
+  memory the clients' buffers take (on an integrated GPU out of all of system
+  memory, which it may grow into: there is no fixed share), and
   the per-process columns. Only processes of the same user are counted (the
   kernel hides other users' fdinfo). From sysfs: the clock (the one the GPU
   wakes up with while it sleeps), its limit, the share of time asleep (RC6) and
@@ -154,7 +155,7 @@ sudo apt-mark hold gnome-system-monitor
 
 The `packaging/debian/` directory is Ubuntu's packaging for
 `46.0-1build1` with the build switched to LTO + profile-guided optimization.
-It produces `gnome-system-monitor_46.0-1build1+perf11_amd64.deb`, which has a
+It produces `gnome-system-monitor_46.0-1build1+perf12_amd64.deb`, which has a
 higher version than the stock package, so it upgrades it in place.
 
 1. Install the build tools and dependencies:
@@ -187,12 +188,12 @@ higher version than the stock package, so it upgrades it in place.
    replace it with Ubuntu's build:
 
    ```sh
-   sudo apt install ../gnome-system-monitor_46.0-1build1+perf11_amd64.deb
+   sudo apt install ../gnome-system-monitor_46.0-1build1+perf12_amd64.deb
    sudo apt-mark hold gnome-system-monitor
    ```
 
    Check: `apt-mark showhold` lists `gnome-system-monitor`, and
-   `dpkg -l gnome-system-monitor` shows `hi` and version `46.0-1build1+perf11`.
+   `dpkg -l gnome-system-monitor` shows `hi` and version `46.0-1build1+perf12`.
    Restart System Monitor if it was running.
 
 **Updating** to a newer build of this branch: unhold, install, hold again
@@ -202,7 +203,7 @@ higher version than the stock package, so it upgrades it in place.
 git pull && rm -rf debian && cp -r packaging/debian debian
 dpkg-buildpackage -us -uc -b
 sudo apt-mark unhold gnome-system-monitor
-sudo apt install ../gnome-system-monitor_46.0-1build1+perf11_amd64.deb
+sudo apt install ../gnome-system-monitor_46.0-1build1+perf12_amd64.deb
 sudo apt-mark hold gnome-system-monitor
 ```
 
