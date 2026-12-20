@@ -125,20 +125,48 @@ gsm_graph_get_property (GObject    *object,
     }
 }
 
-/* A cairo node showing the part of @surface (placed at @origin) inside @rect.
- * Drawing it is a single blit, unfiltered as long as it lands on device
- * pixels. */
+/* A node showing @surface at @rect, drawn as a single unfiltered blit as long
+ * as it lands on device pixels. The GL/Vulkan renderers get a texture: it is
+ * uploaded once and then only composited, where a cairo node would be
+ * rasterized and uploaded again on every frame. The cairo renderer gets a
+ * cairo node: it paints that directly, where a texture would be converted
+ * to a cairo surface on every frame. Takes over the reference to @surface. */
 static GskRenderNode *
-node_for_surface (cairo_surface_t        *surface,
-                  const graphene_point_t *origin,
-                  const graphene_rect_t  *rect)
+node_for_surface (GtkWidget             *widget,
+                  cairo_surface_t       *surface,
+                  const graphene_rect_t *rect)
 {
-  GskRenderNode *node = gsk_cairo_node_new (rect);
-  cairo_t *cr = gsk_cairo_node_get_draw_context (node);
+  GtkNative *native = gtk_widget_get_native (widget);
+  GskRenderer *renderer = native ? gtk_native_get_renderer (native) : NULL;
+  GskRenderNode *node;
 
-  cairo_set_source_surface (cr, surface, origin->x, origin->y);
-  cairo_paint (cr);
-  cairo_destroy (cr);
+  if (renderer == NULL || GSK_IS_CAIRO_RENDERER (renderer))
+    {
+      node = gsk_cairo_node_new (rect);
+      cairo_t *cr = gsk_cairo_node_get_draw_context (node);
+      cairo_set_source_surface (cr, surface, rect->origin.x, rect->origin.y);
+      cairo_paint (cr);
+      cairo_destroy (cr);
+      cairo_surface_destroy (surface);
+      return node;
+    }
+
+  cairo_surface_flush (surface);
+
+  int width = cairo_image_surface_get_width (surface);
+  int height = cairo_image_surface_get_height (surface);
+  int stride = cairo_image_surface_get_stride (surface);
+  GBytes *bytes = g_bytes_new_with_free_func (cairo_image_surface_get_data (surface),
+                                              (gsize) stride * height,
+                                              (GDestroyNotify) cairo_surface_destroy,
+                                              surface);
+  /* cairo's ARGB32 is premultiplied BGRA in memory on little endian and
+   * ARGB on big endian: GDK_MEMORY_DEFAULT is the same format. */
+  GdkTexture *texture = gdk_memory_texture_new (width, height, GDK_MEMORY_DEFAULT, bytes, stride);
+  node = gsk_texture_node_new (texture, rect);
+
+  g_bytes_unref (bytes);
+  g_object_unref (texture);
 
   return node;
 }
@@ -169,8 +197,7 @@ gsm_graph_render_layer (GsmGraph             *self,
 
   graphene_rect_t rect = GRAPHENE_RECT_INIT (bounds->origin.x, bounds->origin.y,
                                              pixel_width / scale, pixel_height / scale);
-  GskRenderNode *node = node_for_surface (surface, &rect.origin, &rect);
-  cairo_surface_destroy (surface);
+  GskRenderNode *node = node_for_surface (GTK_WIDGET (self), surface, &rect);
 
   return node;
 }

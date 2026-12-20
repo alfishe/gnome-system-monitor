@@ -61,7 +61,10 @@ virtual ~GpuDevice() = default;
 virtual bool        usable () = 0;
 /* may change after the first successful sample (NVML loads lazily) */
 virtual std::string name () = 0;
-virtual GpuSample   sample () = 0;
+/* @details: also read the values only shown as text (power, temperature,
+ * fans); false while the GPU's labels are hidden, as on the Processes tab,
+ * where only the graph's history is kept up. */
+virtual GpuSample   sample (bool details) = 0;
 /* Adds this GPU's per-process use to @stats. */
 virtual void
 add_process_stats (GpuProcessMap&)

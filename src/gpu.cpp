@@ -276,7 +276,7 @@ name () override
 }
 
 GpuSample
-sample () override
+sample (bool details) override
 {
   GpuSample s;
 
@@ -305,6 +305,11 @@ sample () override
       s.vram_used = mem.used;
       s.vram_total = mem.total;
     }
+
+  // NVML's power and fan queries are its slowest by far (each a round trip
+  // through the driver to the GPU's firmware), and they are only shown as text
+  if (!details)
+    return s;
 
   unsigned milliwatts;
   if (nvml.DeviceGetPowerUsage (device, &milliwatts) == NVML_SUCCESS)
@@ -441,7 +446,7 @@ name () override
 }
 
 GpuSample
-sample () override
+sample (bool details) override
 {
   GpuSample s;
 
@@ -460,6 +465,9 @@ sample () override
 
   read_u64 (pci_path + "/mem_info_vram_used", &s.vram_used);
   read_u64 (pci_path + "/mem_info_vram_total", &s.vram_total);
+
+  if (!details)
+    return s;
 
   if (!power_path.empty () && read_u64 (power_path, &value))
     s.power = value / 1e6;      // microwatts
@@ -748,7 +756,7 @@ video_engines_shared () const override
 }
 
 GpuSample
-sample () override
+sample (bool) override
 {
   GpuSample s;
   gint64 now = g_get_monotonic_time ();
@@ -908,7 +916,7 @@ name () override
 }
 
 GpuSample
-sample () override
+sample (bool details) override
 {
   GpuSample s;
   guint64 value, hz = 0;
@@ -934,7 +942,7 @@ sample () override
       g_free (table);
     }
 
-  if (!temperature_path.empty () && read_u64 (temperature_path, &value))
+  if (details && !temperature_path.empty () && read_u64 (temperature_path, &value))
     s.temperature = value / 1000.0;     // millidegrees
 
   return s;

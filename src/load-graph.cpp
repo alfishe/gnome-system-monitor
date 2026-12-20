@@ -1023,7 +1023,7 @@ static void
 get_gpu (LoadGraph *graph)
 {
   const auto&gpu = gpu_devices ()[graph->gpu_index];
-  const GpuSample s = gpu->sample ();
+  const GpuSample s = gpu->sample (labels_shown (graph));
   LoadGraphLabels&labels = graph->labels;
 
   graph->data[0][GPU_SERIES_LOAD] = s.load;

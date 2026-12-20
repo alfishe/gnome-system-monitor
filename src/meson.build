@@ -139,7 +139,7 @@ libgsm_dep = declare_dependency(
 
 executable(meson.project_name(),
   ['main.cpp'],
-  dependencies: libgsm_dep,
+  dependencies: [libgsm_dep, epoxy],
   install: true,
 )
 

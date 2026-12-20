@@ -1,27 +1,30 @@
-# System Monitor 46.0 — optimized build for Ubuntu 24.04.5 LTS
+# System Monitor 49.1 — optimized build for Ubuntu 26.04 LTS
 
-This branch (`perf/graph-rendering`) is GNOME System Monitor **46.0**, the
-version shipped in **Ubuntu 24.04.5 LTS** (package `46.0-1build1`), with
-performance optimizations, leak fixes and a GPU monitor added on top. It builds
-against the stock 24.04 stack (GTK 4.14.5, gtkmm 4.10, libadwaita 1.5,
-libgtop 2.41) and is a drop-in replacement for the distribution package.
+This branch (`ubuntu-26.04`) is GNOME System Monitor **49.1**, the version
+shipped in **Ubuntu 26.04 LTS** (package `49.1-2`), with the performance
+optimizations, leak fixes and GPU monitor of the Ubuntu 24.04 branch
+(`perf/graph-rendering`, on 46.0) ported on top. It builds against the stock
+26.04 stack (GTK 4.22, gtkmm 4.20, libadwaita 1.9, libgtop 2.41) and is a
+drop-in replacement for the distribution package.
 
-It is not meant for upstream: GNOME `main` (51.x) needs GTK ≥ 4.17.5 and
-libadwaita ≥ 1.8, and has since rewritten many of the files touched here.
+It is not meant for upstream: GNOME `main` has since rewritten many of the
+files touched here.
 
 ## Results
 
-Measured on an 88-CPU machine (NVIDIA GTX 980 Ti, ~1100 processes), main-thread
-CPU of the app with the same settings, stock 46.0 vs this branch:
+Measured on a 16-thread laptop (Intel UHD Graphics and NVIDIA T1200, ~540
+processes), main-thread CPU of the app over 30 s, window 1380×1680 in a
+GNOME Shell session with GPU rendering (GTK picks Vulkan), stock 49.1 vs this
+branch, interleaved runs:
 
-| | Stock 46.0 | This branch |
+| | Stock 49.1 | This branch |
 |---|---|---|
-| Resources tab: CPU | 20–25 % | **11.2–12 %** |
-| Resources tab: frame rate | ~10 fps, steps visibly | **~20 fps, continuous scroll** (cap 30) |
-| Resources tab: render cost per frame | 18–23 ms | **4.6–4.9 ms** |
-| Processes tab: CPU | 4.1–9.2 % | **3.2–3.3 %** |
-| Heap growth (100 ms update interval) | ~20 kB/s (~1.7 GB/day) | **0** |
-| Child processes spawned (Resources tab) | 6 per second (`lsblk \| sed …`) | **0** |
+| Resources tab: CPU | 10.5–12.8 % | **3.8–6.5 %** |
+| Resources tab: frame rate | ~10 fps, steps visibly | **~21.5 fps, continuous scroll** (cap 30) |
+| Processes tab: CPU | 1.3–1.9 % | 1.7–2.5 % (with GPU columns for both GPUs) |
+
+The numbers given for single changes below were measured on 46.0 (Ubuntu
+24.04) when the changes were made.
 
 ## Graph rendering (Resources tab)
 
@@ -40,8 +43,13 @@ CPU of the app with the same settings, stock 46.0 vs this branch:
   frame clock cycles 100 → 31 per second.
 - **One shared sampling clock.** All graphs sample together and scroll in
   lockstep: 31 → 20 window repaints/s, 13.2 → 11.3 % CPU.
-- **Cairo GSK renderer by default** (an explicit `GSK_RENDERER` still wins):
-  same cost as GL on a GPU, far cheaper under software GL.
+- **Cached layers are textures for the GPU renderers.** GL and Vulkan upload
+  a texture once and only composite it afterwards, but rasterize and upload a
+  cairo node again on every frame: 20–22 % → 5.5–7.5 % CPU with Vulkan. The
+  cairo renderer still gets cairo nodes, which it paints directly.
+- **Cairo renderer only under software GL** (llvmpipe: remote and headless
+  sessions, VMs), where it costs 14 % CPU against 84 % for the GL renderer on
+  llvmpipe. With a GPU, GTK chooses. An explicit `GSK_RENDERER` still wins.
 - **Hidden graphs don't touch their labels.** ~95 labels were rewritten every
   second while another tab was shown, each forcing a layout cycle.
 - **Disk I/O read directly from `/proc/diskstats`.** `glibtop_get_disk()` ran a
@@ -91,7 +99,9 @@ CPU of the app with the same settings, stock 46.0 vs this branch:
   works with either. With the wrong one the GPU is hidden; `dmesg | grep NVRM`
   tells why.
 - **Zero overhead without a GPU:** no section, no columns, NVML never loaded.
-  The per-process query runs only while a GPU column is visible. A
+  The per-process query runs only while a GPU column is visible. While the
+  Resources tab is hidden only the graphed values are read: NVIDIA's power
+  and fan queries were a third of the Processes tab's CPU time. A
   runtime-suspended GPU (idle laptop dGPU) shows "Suspended" and isn't woken up.
 
 ## Memory leak fixes
@@ -112,39 +122,28 @@ allocations).
 
 ## Testing
 
-- ASan + UBSan: no memory errors or undefined behaviour across all tabs and
-  settings.
-- valgrind memcheck: no invalid accesses in System Monitor code.
-- TSan: no races in System Monitor data (it creates no threads; all reports
-  pair the main thread with GLib/GTK library threads).
-- The desktop and appdata validation tests pass. The `formatting` suite fails
-  only on the six files that already fail it in stock 46.0.
+- Unit tests (`meson test`): cgroup parsing, GPU fdinfo parsing (i915, xe),
+  string joining.
+- ASan + UBSan, valgrind and TSan were run on the 24.04 branch (46.0): no
+  memory errors, undefined behaviour or races in System Monitor code. Not yet
+  repeated on 49.1.
 
-## Installing on Ubuntu 24.04 as a .deb (replacing the stock package)
+## Installing on Ubuntu 26.04 as a .deb (replacing the stock package)
 
-### Prebuilt package
-
-A prebuilt `amd64` package for Ubuntu 24.04 is attached to the
-[v46.0-perf7 release](https://github.com/alfishe/gnome-system-monitor/releases/tag/v46.0-perf7):
-
-```sh
-wget https://github.com/alfishe/gnome-system-monitor/releases/download/v46.0-perf7/gnome-system-monitor_46.0-1build1+perf7_amd64.deb
-sudo apt install ./gnome-system-monitor_46.0-1build1+perf7_amd64.deb
-sudo apt-mark hold gnome-system-monitor
-```
+There is no prebuilt package for 26.04 yet.
 
 ### Building the package yourself
 
-The `packaging/debian/` directory is Ubuntu's packaging for
-`46.0-1build1` with the build switched to LTO + profile-guided optimization.
-It produces `gnome-system-monitor_46.0-1build1+perf7_amd64.deb`, which has a
-higher version than the stock package, so it upgrades it in place.
+The `packaging/debian/` directory is Ubuntu's packaging for `49.1-2` with the
+build switched to LTO + profile-guided optimization. It produces
+`gnome-system-monitor_49.1-2+perf2_amd64.deb`, which has a higher version than
+the stock package, so it upgrades it in place.
 
 1. Install the build tools and dependencies:
 
    ```sh
    sudo apt install git build-essential devscripts equivs
-   git clone -b perf/graph-rendering https://github.com/alfishe/gnome-system-monitor.git
+   git clone -b ubuntu-26.04 https://github.com/alfishe/gnome-system-monitor.git
    cd gnome-system-monitor
    cp -r packaging/debian debian
    sudo mk-build-deps -i -r debian/control
@@ -153,14 +152,14 @@ higher version than the stock package, so it upgrades it in place.
 2. Build the package. Run this from a terminal inside your desktop session:
    the profile-guided build starts the app for about 100 s (Resources,
    Processes and File Systems tabs) to collect a profile. Windows will open and
-   close on their own; leave them alone.
+   close on their own; leave them alone. The training runs on its own D-Bus
+   session, so a System Monitor you have open is not touched.
 
    ```sh
    dpkg-buildpackage -us -uc -b
    ```
 
-   Without a graphical session (SSH, container, CI), build with LTO only.
-   It ran at the same speed in testing:
+   Without a graphical session (SSH, container, CI), build with LTO only:
 
    ```sh
    DEB_BUILD_OPTIONS=nopgo dpkg-buildpackage -us -uc -b
@@ -170,12 +169,12 @@ higher version than the stock package, so it upgrades it in place.
    replace it with Ubuntu's build:
 
    ```sh
-   sudo apt install ../gnome-system-monitor_46.0-1build1+perf7_amd64.deb
+   sudo apt install ../gnome-system-monitor_49.1-2+perf2_amd64.deb
    sudo apt-mark hold gnome-system-monitor
    ```
 
    Check: `apt-mark showhold` lists `gnome-system-monitor`, and
-   `dpkg -l gnome-system-monitor` shows `hi` and version `46.0-1build1+perf7`.
+   `dpkg -l gnome-system-monitor` shows `hi` and version `49.1-2+perf2`.
    Restart System Monitor if it was running.
 
 **Updating** to a newer build of this branch: unhold, install, hold again
@@ -185,7 +184,7 @@ higher version than the stock package, so it upgrades it in place.
 git pull && rm -rf debian && cp -r packaging/debian debian
 dpkg-buildpackage -us -uc -b
 sudo apt-mark unhold gnome-system-monitor
-sudo apt install ../gnome-system-monitor_46.0-1build1+perf7_amd64.deb
+sudo apt install ../gnome-system-monitor_49.1-2+perf2_amd64.deb
 sudo apt-mark hold gnome-system-monitor
 ```
 
@@ -196,79 +195,5 @@ If the version in `packaging/debian/changelog` didn't change, use
 
 ```sh
 sudo apt-mark unhold gnome-system-monitor
-sudo apt install --allow-downgrades gnome-system-monitor=46.0-1build1
+sudo apt install --allow-downgrades gnome-system-monitor=49.1-2
 ```
-
-While the package is held, Ubuntu security or bug-fix updates to
-`gnome-system-monitor` aren't installed: `apt list --upgradable` will still
-show them.
-
-## Building without packaging
-
-```sh
-meson setup build --buildtype=release
-ninja -C build
-sudo ninja -C build install   # installs to /usr/local, alongside the stock package
-```
-
----
-
-# System Monitor
-GNOME System Monitor is a GNOME process viewer and system monitor with an attractive, 
-easy-to-use interface, It has features, such as a tree view for process dependencies,
-icons for processes, the ability to hide processes that you don't want to see,
-graphical time histories of CPU/memory/swap usage,
-the ability to kill/renice processes needing root access,
-as well as the standard features that you might expect from a process viewer.
-
-## License
-This project is licensed under the **GNU General Public License v2.0**. [Learn more](https://choosealicense.com/licenses/gpl-2.0/)
-
-## Building
-The steps described below show how to compile and install _GNOME System Monitor_ from its source.
-
-### Install required dependencies
-To build the application, the following dependencies are required:
-
-#### Apt (Debian/Ubuntu/Derivatives - Debian-Based Package Management)
-Use the following command to install dependencies:
-`sudo apt install meson gettext appstream-util catch2 itstool libglibmm-2.68-dev libgtkmm-4.0-dev libgtop2-dev librsvg2-dev libadwaita-1-dev libsystemd-dev uncrustify`
-
-#### DNF (Fedora/Centos/Derivatives - RPM-Based Package Management)
-Use the following command to install dependencies:
-`sudo dnf install meson gettext appstream itstool glibmm2.68-devel gtkmm4.0-devel libgtop2-devel librsvg2-devel libadwaita-devel systemd-devel catch catch-devel uncrustify`
-
-#### Optional dependencies:
-- polkit - recommended
-- gksu2
-- libgnomesu
-- libselinux
-- lsb_release in PATH - recommended on linux
-- libwnck
-
-
-### Building and installing
-Before following the steps below, clone the repository and change to its working directory.
-
-##### Configure and create the build directory with Meson.
-`meson setup build`
-
-Where `build` is just a directory name, and is up to your choosing.
-##### Build the application - this compiles the source.
-`ninja -C build`
- 
-##### Install the application on your system - required to run _GNOME System Monitor_.
-`ninja -C build install`
-
-### Cleanup
-
-##### Use the following command to clean up the build directory and remove old build files.
-`ninja -C build -t clean`
-
-##### Remove the build directory to rebuild from scratch.
-`rm -rf build`
-
-## Bugs
-
-Please file System-Monitor bugs at:
-https://gitlab.gnome.org/GNOME/gnome-system-monitor/issues
